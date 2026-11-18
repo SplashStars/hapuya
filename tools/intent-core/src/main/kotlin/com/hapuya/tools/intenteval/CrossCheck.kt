@@ -258,7 +258,8 @@ object CrossCheck {
      * "the 15th") have no pattern in [check] yet, so they come out empty and the
      * resolver asks.
      */
-    fun fromWords(said: String): SplitIntent = check(SplitIntent(intentFromWords(said), "", "", "", "", "", "", "act"), said)
+    fun fromWords(said: String): SplitIntent =
+        check(SplitIntent(intentFromWords(said), "", "", "", "", "", "", "act"), said).let { it.copy(title = Titles.fromWords(said, it.intent)) }
 
     fun intentFromWords(said: String): String {
         val w = said.trim()

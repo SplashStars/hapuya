@@ -14,12 +14,15 @@ android {
         applicationId = "com.hapuya.android"
         minSdk = 29
         targetSdk = 36
-        versionCode = 1
-        versionName = "0.0.1"
+        versionCode = 3
+        versionName = "0.3.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        // The on-phone AI engine (LiteRT-LM) ships for 64-bit ARM phones only.
+        ndk { abiFilters += "arm64-v8a" }
     }
 
-    // Backend URLs only; provider keys never live in the app.
+    // Backend URLs only; provider keys never live in the app. Version 1 is offline
+    // (ADR 0004), so nothing calls these yet.
     flavorDimensions += "env"
     productFlavors {
         create("dev") {
@@ -59,17 +62,48 @@ android {
         compose = true
         buildConfig = true
     }
+
+    packaging {
+        // Two copies of jackson's licence files; keep one.
+        resources.pickFirsts += setOf("META-INF/LICENSE*", "META-INF/NOTICE*", "META-INF/DEPENDENCIES")
+    }
+
+    testOptions {
+        unitTests {
+            // Robolectric renders the real screens on the laptop (no phone needed).
+            isIncludeAndroidResources = true
+            all {
+                it.systemProperty("roborazzi.test.record", "true")
+                it.systemProperty("robolectric.pixelCopyRenderMode", "hardware")
+                it.maxHeapSize = "2g"
+            }
+        }
+    }
 }
 
 dependencies {
+    // Rules engine, resolver and prompts shared with the laptop eval.
+    implementation(project(":tools:intent-core"))
+    implementation(libs.litertlm.android)
+    implementation(libs.mlkit.genai.prompt)
+
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity.compose)
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)
     implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.compose.material3)
+    implementation(libs.androidx.compose.material.icons.core)
     debugImplementation(libs.androidx.compose.ui.tooling)
+    debugImplementation(libs.androidx.compose.ui.test.manifest)
 
     testImplementation(libs.junit)
+    testImplementation(libs.kotlin.test.junit)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.roborazzi)
+    testImplementation(libs.roborazzi.compose)
+    testImplementation(platform(libs.androidx.compose.bom))
+    testImplementation(libs.androidx.compose.ui.test.junit4)
+    testImplementation(libs.androidx.test.core)
     androidTestImplementation(libs.androidx.junit)
 }

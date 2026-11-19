@@ -11,6 +11,7 @@ import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
+import androidx.compose.ui.test.performScrollTo
 import androidx.compose.ui.test.performTextInput
 import androidx.test.core.app.ApplicationProvider
 import com.github.takahirom.roborazzi.captureScreenRoboImage
@@ -47,6 +48,8 @@ class FakePhone : Phone {
     override fun hasCalendarAccess() = calendar
     override fun insertEvent(plan: Plan): Long? { events += plan; return events.size.toLong() }
     override fun deleteEvent(id: Long) { events.removeAt((id - 1).toInt()) }
+    var eventsReadable = true
+    override fun eventExists(id: Long) = eventsReadable && id in 1..events.size.toLong()
     override fun events(day: LocalDate) = listOf(
         EventRow("Team stand-up", day.atTime(9, 30), day.atTime(9, 45), false),
         EventRow("Lunch with Tobi", day.atTime(13, 0), day.atTime(14, 0), false),
@@ -55,6 +58,11 @@ class FakePhone : Phone {
     override fun openEvent(id: Long) {}
     override fun openClock(timers: Boolean) {}
     override fun notificationsOn() = notifications
+    val replies = mutableListOf<Pair<String, String>>()
+    var access = true
+    var replyWorks = true
+    override fun reply(key: String, text: String) = replyWorks && replies.add(key to text)
+    override fun hasNotificationAccess() = access
 }
 
 /**
@@ -96,7 +104,7 @@ class ScreensTest {
     private fun show() = rule.setContent {
         val d = androidx.compose.ui.platform.LocalDensity.current
         androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalDensity provides androidx.compose.ui.unit.Density(d.density, fontScale)) {
-            HapuyaTheme(theme) { Root(g, tab, { tab = it }, voice = true, onMic = {}, onOpen = { if (it is Open.Upcoming || it == NoteAction.OPEN_UPCOMING) tab = "upcoming" }, calendarAllowed = phone.calendar, onReplay = {}) }
+            HapuyaTheme(theme, g.prefs.palette) { Root(g, tab, { tab = it }, voice = true, onMic = {}, onOpen = { if (it is Open.Upcoming || it == NoteAction.OPEN_UPCOMING) tab = "upcoming" }, calendarAllowed = phone.calendar, onReplay = {}) }
         }
     }
 
@@ -148,11 +156,74 @@ class ScreensTest {
 
     @Test
     fun onboardingPages() {
-        rule.setContent { HapuyaTheme("light") { Onboarding(notificationsOn = false, onAllowNotifications = {}, onDone = {}) } }
+        var named = ""
+        rule.setContent { HapuyaTheme("light") { Onboarding(notificationsOn = false, onAllowNotifications = {}, onDone = {}, onName = { named = it }) } }
         shot("01-onboarding-1")
-        rule.onNodeWithTag("next").performClick(); shot("02-onboarding-2")
+        rule.onNodeWithTag("next").performClick(); rule.waitForIdle()
+        rule.onNodeWithText("Ada").performClick()
+        assertEquals("Ada", named)
+        shot("02-onboarding-name")
         rule.onNodeWithTag("next").performClick(); shot("03-onboarding-3")
+        rule.onNodeWithTag("next").performClick(); shot("04-onboarding-4")
         rule.onNodeWithText("Get started").assertIsDisplayed()
+    }
+
+    /** The user's own name for the assistant: shown in the app and understood in commands. */
+    @Test
+    fun assistantNameAndMenu() {
+        g.prefs.chooseName("Ada")
+        show()
+        rule.onNodeWithText("Ask Ada to…").assertIsDisplayed()
+        say("Hey Ada, remind me tomorrow at 9 to call Mum")
+        assertEquals("Call Mum", last<PlanCard>().plan.title)
+        say("Ada")
+        assertEquals("I'm here", last<Note>().title)
+        rule.onNodeWithTag("menu").performClick()
+        rule.waitForIdle()
+        shot("05-side-menu")
+        rule.onNodeWithTag("tab-more").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("palette-ocean").performScrollTo().performClick()
+        rule.waitForIdle()
+        assertEquals("ocean", g.prefs.palette)
+        shot("83-settings-colours")
+        g.prefs.choosePalette("green"); g.prefs.chooseName("Hapuya")
+    }
+
+    @Test
+    fun languageSwitchesTheScreens() {
+        show()
+        rule.onNodeWithTag("menu").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("tab-more").performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("language").performScrollTo().performClick()
+        rule.waitForIdle()
+        rule.onNodeWithTag("lang-es").performClick()
+        rule.waitForIdle()
+        assertEquals("es", g.prefs.language)
+        rule.onAllNodesWithText("Ajustes")[0].assertIsDisplayed()
+        rule.onAllNodesWithText("Idioma")[0].assertExists()
+        shot("84-settings-spanish")
+        // English commands still work by the rules, in any language setting.
+        rule.onNodeWithTag("menu").performClick(); rule.waitForIdle()
+        rule.onNodeWithTag("tab-home").performClick(); rule.waitForIdle()
+        say("Remind me tomorrow at 9 to call Mum")
+        assertEquals("Call Mum", last<PlanCard>().plan.title)
+        rule.onNodeWithText("Confirmar").assertIsDisplayed()
+        shot("85-home-spanish")
+        rule.runOnIdle { g.prefs.chooseLanguage(""); com.hapuya.android.core.I18n.apply("") }
+    }
+
+    @Test
+    fun colourThemesRender() {
+        for (p in listOf("ocean", "sunset", "berry", "graphite")) g.prefs.choosePalette(p).also { }
+        g.prefs.choosePalette("berry")
+        show()
+        say("Remind me tomorrow at 9 to call Mum")
+        rule.runOnIdle { theme = "dark" }
+        shot("92-berry-dark")
+        g.prefs.choosePalette("green")
     }
 
     @Test
@@ -172,11 +243,11 @@ class ScreensTest {
         assertEquals("Call Mum", r.title)
         assertEquals(LocalDateTime.of(2026, 10, 27, 9, 0), r.at.toLocal())
         shot("12-receipt")
-        rule.onNodeWithTag("tab-upcoming").performClick()
+        rule.onNodeWithTag("menu").performClick(); rule.onNodeWithTag("tab-upcoming").performClick()
         rule.onNodeWithText("Call Mum").assertIsDisplayed()
         shot("13-upcoming")
         // Undo from the receipt removes it again.
-        rule.onNodeWithTag("tab-home").performClick()
+        rule.onNodeWithTag("menu").performClick(); rule.onNodeWithTag("tab-home").performClick()
         rule.onNodeWithTag("undo").performClick()
         rule.waitForIdle()
         assertTrue(g.store.reminders.value.isEmpty())

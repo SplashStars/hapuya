@@ -45,6 +45,7 @@
 
     <application
         android:name=".HapuyaApp"
+        android:directBootAware="false"
         android:allowBackup="false"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
@@ -67,6 +68,15 @@
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
+            <!-- Lets the user pick Hapuya as the phone's assistant (hold the home or side button). -->
+            <intent-filter>
+                <action android:name="android.intent.action.ASSIST" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.VOICE_COMMAND" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
             <!-- An AI app's answer shared back to Hapuya. Treated as data, never as a command. -->
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
@@ -75,15 +85,31 @@
             </intent-filter>
         </activity>
 
-        <receiver android:name=".exec.ReminderReceiver" android:exported="false" />
-        <receiver android:name=".exec.BootReceiver" android:exported="true">
+        <!-- directBootAware: reminders can ring after a restart, before the first unlock. -->
+        <receiver android:name=".exec.ReminderReceiver" android:exported="false" android:directBootAware="true" />
+        <receiver android:name=".exec.BootReceiver" android:exported="true" android:directBootAware="true">
             <intent-filter>
+                <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
                 <action android:name="android.intent.action.TIME_SET" />
                 <action android:name="android.intent.action.TIMEZONE_CHANGED" />
             </intent-filter>
         </receiver>
+
+        <!-- PRD F3: the notification inbox. Turned on only by the user, in the phone's settings. -->
+        <service
+            android:name=".inbox.InboxService"
+            android:exported="true"
+            android:label="@string/app_name"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+
+        <!-- PRD F6: morning and evening briefing. -->
+        <receiver android:name=".exec.BriefingReceiver" android:exported="false" />
 
         <service
             android:name=".ai.ModelDownloadService"

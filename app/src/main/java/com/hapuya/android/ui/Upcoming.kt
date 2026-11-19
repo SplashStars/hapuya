@@ -1,5 +1,6 @@
 package com.hapuya.android.ui
 
+import com.hapuya.android.core.t
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -80,13 +81,13 @@ fun UpcomingScreen(g: Graph, onNew: () -> Unit, modifier: Modifier = Modifier) {
     val groups = listOf("Overdue", "Today", "Tomorrow", "This week", "Later").mapNotNull { name -> active.filter { group(it) == name }.takeIf { it.isNotEmpty() }?.let { name to it } }
 
     Box(modifier.fillMaxSize()) {
-        if (all.isEmpty()) EmptyState(HIcons.Bell, "Nothing coming up", "Reminders you ask Hapuya to set will appear here, and Hapuya will alert you when they're due.")
+        if (all.isEmpty()) EmptyState(HIcons.Bell, t("Nothing coming up"), "Reminders you ask Hapuya to set will appear here, and Hapuya will alert you when they're due.")
         else LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp), verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxSize()) {
-            if (active.isEmpty()) item { Text("All done. Nothing waiting.", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 12.dp)) }
+            if (active.isEmpty()) item { Text(t("All done. Nothing waiting."), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 12.dp)) }
             groups.forEach { (name, list) ->
                 item(key = "h-$name") {
                     Text(
-                        name.uppercase(), style = MaterialTheme.typography.labelMedium,
+                        t(name).uppercase(com.hapuya.android.core.I18n.locale), style = MaterialTheme.typography.labelMedium,
                         color = if (name == "Overdue") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
                         modifier = Modifier.padding(top = 12.dp, bottom = 2.dp, start = 4.dp),
                     )
@@ -105,7 +106,7 @@ fun UpcomingScreen(g: Graph, onNew: () -> Unit, modifier: Modifier = Modifier) {
             }
         }
         ExtendedFloatingActionButton(
-            onClick = onNew, icon = { Icon(Icons.Filled.Add, null) }, text = { Text("New") },
+            onClick = onNew, icon = { Icon(Icons.Filled.Add, null) }, text = { Text(t("New")) },
             modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp).testTag("new"),
         )
     }
@@ -113,10 +114,10 @@ fun UpcomingScreen(g: Graph, onNew: () -> Unit, modifier: Modifier = Modifier) {
     deleting?.let { r ->
         AlertDialog(
             onDismissRequest = { deleting = null },
-            title = { Text("Delete this reminder?") },
+            title = { Text(t("Delete this reminder?")) },
             text = { Text("“${r.title}” will be removed and won't alert you." + if (r.rrule.isNotBlank()) " This stops all its repeats." else "") },
-            confirmButton = { TextButton(onClick = { g.scheduler.delete(r.id); g.store.log("Reminder deleted", r.title, "", "You"); deleting = null }) { Text("Delete", color = MaterialTheme.colorScheme.error) } },
-            dismissButton = { TextButton(onClick = { deleting = null }) { Text("Keep it") } },
+            confirmButton = { TextButton(onClick = { g.scheduler.delete(r.id); g.store.log("Reminder deleted", r.title, "", "You"); deleting = null }) { Text(t("Delete"), color = MaterialTheme.colorScheme.error) } },
+            dismissButton = { TextButton(onClick = { deleting = null }) { Text(t("Keep it")) } },
         )
     }
     editing?.let { r ->
@@ -167,7 +168,7 @@ private fun ReminderRow(r: Reminder, g: Graph, overdue: Boolean, onDone: () -> U
                     Text(Fmt.repeats(r.rrule), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            IconButton(onClick = onDelete) { Icon(Icons.Filled.Delete, "Delete", tint = MaterialTheme.colorScheme.onSurfaceVariant) }
+            IconButton(onClick = onDelete) { Icon(Icons.Filled.Delete, t("Delete"), tint = MaterialTheme.colorScheme.onSurfaceVariant) }
         }
     }
 }

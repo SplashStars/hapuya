@@ -1,5 +1,6 @@
 package com.hapuya.android.ui
 
+import com.hapuya.android.core.t
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.background
@@ -109,8 +110,8 @@ private val EXAMPLES = listOf(
     Example(HIcons.Clock, "What's on my calendar tomorrow?"),
 )
 
-fun kindIcon(k: Kind) = when (k) { Kind.REMINDER -> HIcons.Bell; Kind.EVENT -> HIcons.Event; Kind.ALARM -> HIcons.Alarm; Kind.TIMER -> HIcons.Timer }
-fun kindName(k: Kind) = when (k) { Kind.REMINDER -> "Reminder"; Kind.EVENT -> "Calendar event"; Kind.ALARM -> "Alarm"; Kind.TIMER -> "Timer" }
+fun kindIcon(k: Kind) = when (k) { Kind.REMINDER -> HIcons.Bell; Kind.EVENT -> HIcons.Event; Kind.ALARM -> HIcons.Alarm; Kind.TIMER -> HIcons.Timer; Kind.REPLY -> HIcons.Chat }
+fun kindName(k: Kind) = when (k) { Kind.REMINDER -> t("Reminder"); Kind.EVENT -> t("Calendar event"); Kind.ALARM -> t("Alarm"); Kind.TIMER -> t("Timer"); Kind.REPLY -> t("Reply") }
 
 @Composable
 fun HomeScreen(g: Graph, voice: Boolean, onMic: () -> Unit, onOpen: (Any) -> Unit, modifier: Modifier = Modifier) {
@@ -152,7 +153,7 @@ fun HomeScreen(g: Graph, voice: Boolean, onMic: () -> Unit, onOpen: (Any) -> Uni
                 } else text = v
             },
             busy = s.busy, voice = voice, onMic = onMic,
-            hint = if ((s.feed.lastOrNull() as? Question)?.answered == null && s.feed.lastOrNull() is Question) "Type your answer…" else "Ask Hapuya to…",
+            hint = if ((s.feed.lastOrNull() as? Question)?.answered == null && s.feed.lastOrNull() is Question) t("Type your answer…") else t("Ask %s to…").replace("%s", g.prefs.name),
             onSend = { s.submit(text); text = "" },
         )
     }
@@ -164,20 +165,22 @@ private fun Welcome(g: Graph, onSend: (String) -> Unit, onOpen: (Any) -> Unit) {
     val reminders by g.store.reminders.collectAsState()
     val nowMs = now.atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
     val next = reminders.filter { !it.done && it.at >= nowMs - 60_000 }.minByOrNull { it.at }
+    val messages by g.store.messages.collectAsState()
+    val brief = remember(reminders, messages, now.hour) { com.hapuya.android.exec.Brief.build(g, now) }
     LazyColumn(contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxSize()) {
         item {
             Column(Modifier.padding(top = 8.dp, bottom = 4.dp)) {
                 Text(
-                    when (now.hour) { in 5..11 -> "Good morning"; in 12..16 -> "Good afternoon"; in 17..21 -> "Good evening"; else -> "Hello" },
+                    when (now.hour) { in 5..11 -> t("Good morning"); in 12..16 -> t("Good afternoon"); in 17..21 -> t("Good evening"); else -> t("Hello") },
                     style = MaterialTheme.typography.displaySmall,
                 )
-                Text("What can I take off your hands?", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(if (g.prefs.name == "Hapuya") t("What can I take off your hands?") else "It's ${g.prefs.name}. What can I take off your hands?", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         if (!g.phone.notificationsOn()) item {
-            Banner(HIcons.Bell, "Notifications are off", "Reminders can't alert you until you turn them on.", "Turn on") { onOpen(com.hapuya.android.NoteAction.NOTIFICATION_SETTINGS) }
+            Banner(HIcons.Bell, t("Notifications are off"), t("Reminders can't alert you until you turn them on."), t("Turn on")) { onOpen(com.hapuya.android.NoteAction.NOTIFICATION_SETTINGS) }
         }
-        if (next != null) item {
+        if (next != null && brief.empty) item {
             Card(
                 onClick = { onOpen(Open.Upcoming) },
                 colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
@@ -185,7 +188,7 @@ private fun Welcome(g: Graph, onSend: (String) -> Unit, onOpen: (Any) -> Unit) {
             ) {
                 Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
                     Column(Modifier.weight(1f)) {
-                        Text("NEXT UP", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.7f))
+                        Text(t("NEXT UP"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.7f))
                         Text(next.title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onPrimaryContainer, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(
                             listOf(Fmt.dateTime(next.at.toLocal(), now.toLocalDate()), Fmt.away(next.at.toLocal(), now)).filter(String::isNotBlank).joinToString(" · "),
@@ -196,7 +199,8 @@ private fun Welcome(g: Graph, onSend: (String) -> Unit, onOpen: (Any) -> Unit) {
                 }
             }
         }
-        item { Text("Try one of these", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp)) }
+        if (!brief.empty) item(key = "today") { TodayCard(brief, now, onOpen) }
+        item { Text(t("Try one of these"), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp)) }
         items(EXAMPLES, key = { it.text }) { e ->
             Card(
                 onClick = { onSend(e.text) },
@@ -214,7 +218,30 @@ private fun Welcome(g: Graph, onSend: (String) -> Unit, onOpen: (Any) -> Unit) {
             Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 Icon(HIcons.Shield, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(8.dp))
-                Text("Works offline. Nothing happens until you confirm.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(t("Works offline. Nothing happens until you confirm."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+    }
+}
+
+/** PRD F6: the day at a glance, at the top of Home. */
+@Composable
+private fun TodayCard(b: com.hapuya.android.exec.Brief, now: LocalDateTime, onOpen: (Any) -> Unit) {
+    Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow), modifier = Modifier.fillMaxWidth().testTag("today")) {
+        Column(Modifier.padding(16.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text("TODAY · ${Fmt.longDay(b.day).uppercase()}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.weight(1f))
+            }
+            Text(b.summary(now), style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 6.dp))
+            // Events and reminders in one timeline, in time order.
+            val timeline = b.events.map { e -> Triple(if (e.allDay) e.begin.toLocalDate().atStartOfDay() else e.begin, HIcons.Event, e.title to (if (e.allDay) "all day" else Fmt.time(e.begin.toLocalTime()))) } +
+                b.dueToday.map { r -> Triple(r.at.toLocal(), HIcons.Bell, r.title to Fmt.time(r.at.toLocal().toLocalTime())) }
+            timeline.sortedBy { it.first }.take(5).forEach { (_, icon, t) -> DetailLine(icon, t.first, t.second) }
+            if (b.overdue.isNotEmpty()) Row(Modifier.clip(RoundedCornerShape(8.dp)).clickable { onOpen(Open.Upcoming) }) {
+                DetailLine(Icons.Filled.Warning, "${b.overdue.size} overdue", b.overdue.first().title)
+            }
+            if (b.unreadChats.isNotEmpty()) Row(Modifier.clip(RoundedCornerShape(8.dp)).clickable { onOpen(com.hapuya.android.NoteAction.OPEN_INBOX) }) {
+                DetailLine(HIcons.Chat, "${b.unreadChats.size} unread chat${if (b.unreadChats.size == 1) "" else "s"}", b.unreadChats.take(3).joinToString())
             }
         }
     }
@@ -268,7 +295,7 @@ private fun InputBar(text: String, onText: (String) -> Unit, busy: Boolean, voic
                 colors = IconButtonDefaults.filledIconButtonColors(containerColor = MaterialTheme.colorScheme.primary),
             ) {
                 if (busy) CircularProgressIndicator(Modifier.size(22.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.onPrimary)
-                else Icon(if (showMic) HIcons.Mic else HIcons.Send, if (showMic) "Speak" else "Send")
+                else Icon(if (showMic) HIcons.Mic else HIcons.Send, if (showMic) t("Speak") else t("Send"))
             }
         }
     }
@@ -286,7 +313,7 @@ private fun FeedItem(item: Item, g: Graph, onOpen: (Any) -> Unit, modifier: Modi
         is Thinking -> Row(modifier.padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
             CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
             Spacer(Modifier.width(10.dp))
-            Text(item.label, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(t(item.label), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         is PlanCard -> PlanView(item, s, g.brain.now(), onOpen, modifier)
         is Question -> QuestionView(item, s, g.brain.now(), modifier)
@@ -322,20 +349,29 @@ private fun PlanView(c: PlanCard, s: Session, now: LocalDateTime, onOpen: (Any) 
     val haptic = LocalHapticFeedback.current
     var editing by remember { mutableStateOf(false) }
     val done = c.status == Status.DONE
+    val needsYou = done && c.done?.needsYou == true
     val faded = c.status == Status.CANCELLED || c.status == Status.UNDONE
-    HapuyaCard(modifier.alpha(if (faded) 0.55f else 1f).testTag("plan"), if (done) MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f) else MaterialTheme.colorScheme.surfaceContainerLow) {
+    HapuyaCard(modifier.alpha(if (faded) 0.55f else 1f).testTag("plan"), when { needsYou -> MaterialTheme.colorScheme.tertiaryContainer.copy(alpha = 0.55f); done -> MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f); else -> MaterialTheme.colorScheme.surfaceContainerLow }) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            if (done) IconBadge(Icons.Filled.Check, MaterialTheme.colorScheme.onPrimary, MaterialTheme.colorScheme.primary) else IconBadge(kindIcon(p.kind))
+            when {
+                needsYou -> IconBadge(Icons.Filled.Warning, MaterialTheme.colorScheme.onTertiary, MaterialTheme.colorScheme.tertiary)
+                done -> IconBadge(Icons.Filled.Check, MaterialTheme.colorScheme.onPrimary, MaterialTheme.colorScheme.primary)
+                c.status == Status.FAILED -> IconBadge(Icons.Filled.Warning, MaterialTheme.colorScheme.error, MaterialTheme.colorScheme.error.copy(alpha = 0.12f))
+                else -> IconBadge(kindIcon(p.kind))
+            }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(
                     when (c.status) {
-                        Status.DONE -> c.done?.headline ?: "Done"
-                        Status.CANCELLED -> "Cancelled"
-                        Status.UNDONE -> "Undone"
+                        Status.DONE -> (if (needsYou) t("Needs you · ") else "") + (c.done?.headline?.let { t(it) } ?: t("Done"))
+                        Status.FAILED -> t("Failed")
+                        Status.CANCELLED -> t("Cancelled")
+                        Status.UNDONE -> t("Undone")
                         else -> kindName(p.kind)
                     },
-                    style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary,
+                    style = MaterialTheme.typography.labelLarge,
+                    color = when { needsYou -> MaterialTheme.colorScheme.tertiary; c.status == Status.FAILED -> MaterialTheme.colorScheme.error; else -> MaterialTheme.colorScheme.primary },
+                    modifier = Modifier.testTag("plan-status"),
                 )
                 Text(p.title, style = MaterialTheme.typography.titleLarge, maxLines = 3, overflow = TextOverflow.Ellipsis)
             }
@@ -345,6 +381,7 @@ private fun PlanView(c: PlanCard, s: Session, now: LocalDateTime, onOpen: (Any) 
         p.day?.let { DetailLine(HIcons.Clock, Fmt.day(it, now.toLocalDate()), "all day") }
         if (p.rrule.isNotBlank()) DetailLine(HIcons.Repeat, Fmt.repeats(p.rrule))
         if (p.kind == Kind.TIMER && p.minutes != null) DetailLine(HIcons.Timer, Fmt.length(p.minutes))
+        if (p.kind == Kind.REPLY) DetailLine(HIcons.Chat, "To ${p.to}", p.app)
         if (p.kind == Kind.EVENT && p.at != null) DetailLine(HIcons.Timer, Fmt.length(p.minutes ?: 60.0))
 
         when (c.status) {
@@ -359,12 +396,12 @@ private fun PlanView(c: PlanCard, s: Session, now: LocalDateTime, onOpen: (Any) 
                         enabled = c.status != Status.WORKING, modifier = Modifier.testTag("confirm"),
                     ) {
                         Icon(Icons.Filled.Check, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp))
-                        Text(if (c.status == Status.FAILED) "Try again" else "Confirm")
+                        Text(if (c.status == Status.FAILED) t("Try again") else t("Confirm"))
                     }
                     FilledTonalButton(onClick = { editing = true }, enabled = c.status != Status.WORKING, modifier = Modifier.testTag("edit")) {
-                        Icon(Icons.Filled.Edit, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Edit")
+                        Icon(Icons.Filled.Edit, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text(t("Edit"))
                     }
-                    TextButton(onClick = { s.cancel(c.id) }, enabled = c.status != Status.WORKING, modifier = Modifier.testTag("cancel")) { Text("Cancel") }
+                    TextButton(onClick = { s.cancel(c.id) }, enabled = c.status != Status.WORKING, modifier = Modifier.testTag("cancel")) { Text(t("Cancel")) }
                 }
             }
             Status.DONE -> {
@@ -376,13 +413,14 @@ private fun PlanView(c: PlanCard, s: Session, now: LocalDateTime, onOpen: (Any) 
                     }
                 }
                 FlowRow(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                    c.done?.fix?.let { f -> Button(onClick = { onOpen(f) }, modifier = Modifier.testTag("fix")) { Text(t(f.label)) } }
                     c.done?.open?.let { o ->
                         FilledTonalButton(onClick = { onOpen(o) }) {
-                            Text(when (o) { is Open.Alarms, is Open.Timers -> "Open Clock"; is Open.Event -> "Open in Calendar"; is Open.Upcoming -> "See Upcoming" })
+                            Text(when (o) { is Open.Alarms, is Open.Timers -> t("Open Clock"); is Open.Event -> t("Open in Calendar"); is Open.Upcoming -> t("See Upcoming") })
                         }
                     }
                     if (c.done?.undo != null) OutlinedButton(onClick = { s.undo(c.id) }, modifier = Modifier.testTag("undo")) {
-                        Icon(HIcons.Undo, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text("Undo")
+                        Icon(HIcons.Undo, null, Modifier.size(18.dp)); Spacer(Modifier.width(6.dp)); Text(t("Undo"))
                     }
                 }
             }
@@ -401,7 +439,7 @@ private fun HowLine(how: How?) {
         Row(Modifier.clip(RoundedCornerShape(8.dp)).clickable { open = !open }.padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             Icon(if (how.engine == "On-phone rules") HIcons.Rules else HIcons.Sparkle, null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(14.dp))
             Spacer(Modifier.width(6.dp))
-            Text(if (how.engine == "On-phone rules") "Understood by Hapuya, on this phone" else "Understood with ${how.engine}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text(if (how.engine == "On-phone rules") t("Understood by Hapuya, on this phone") else "Understood with ${how.engine}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         AnimatedVisibility(open) {
             Column {
@@ -422,18 +460,18 @@ private fun HowLine(how: How?) {
 private fun QuestionView(q: Question, s: Session, now: LocalDateTime, modifier: Modifier) {
     var picking by remember { mutableStateOf(false) }
     HapuyaCard(modifier.testTag("question")) {
-        Text(q.ask.question, style = MaterialTheme.typography.titleMedium)
+        Text(t(q.ask.question), style = MaterialTheme.typography.titleMedium)
         if (q.answered == null) {
             FlowRow(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                 q.ask.options.forEach { o ->
                     SuggestionChip(
                         onClick = { if (o.pick) picking = true else s.answer(q.id, o) },
-                        label = { Text(o.label) },
+                        label = { Text(t(o.label)) },
                         icon = if (o.pick) ({ Icon(HIcons.Clock, null, Modifier.size(18.dp)) }) else null,
                     )
                 }
             }
-            Text("Or type your answer below.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
+            Text(t("Or type your answer below."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
         }
     }
     if (picking) {
@@ -455,11 +493,11 @@ private fun NoteView(n: Note, s: Session, modifier: Modifier) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconBadge(icon, tint, tint.copy(alpha = 0.12f))
             Spacer(Modifier.width(12.dp))
-            Text(n.title, style = MaterialTheme.typography.titleMedium)
+            Text(t(n.title), style = MaterialTheme.typography.titleMedium)
         }
-        Text(n.detail, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
+        Text(t(n.detail), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
         if (n.actions.isNotEmpty()) FlowRow(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            n.actions.forEach { a -> FilledTonalButton(onClick = { s.act(n.id, a) }) { Text(a.label) } }
+            n.actions.forEach { a -> FilledTonalButton(onClick = { s.act(n.id, a) }) { Text(t(a.label)) } }
         }
         HowLine(n.how)
     }
@@ -468,7 +506,7 @@ private fun NoteView(n: Note, s: Session, modifier: Modifier) {
 @Composable
 private fun ListView(l: ListCard, onOpen: (Any) -> Unit, modifier: Modifier) {
     HapuyaCard(modifier.testTag("list")) {
-        Text(l.title, style = MaterialTheme.typography.titleMedium)
+        Text(t(l.title), style = MaterialTheme.typography.titleMedium)
         if (l.rows.isEmpty()) Text(l.empty, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
         l.rows.take(8).forEachIndexed { i, r ->
             if (i > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
@@ -490,14 +528,14 @@ private fun DeleteView(d: DeleteCard, s: Session, now: LocalDateTime, modifier: 
             IconBadge(Icons.Filled.Delete, MaterialTheme.colorScheme.error, MaterialTheme.colorScheme.error.copy(alpha = 0.12f))
             Spacer(Modifier.width(12.dp))
             Column {
-                Text(when (d.status) { Status.DONE -> "Reminder deleted"; Status.CANCELLED -> "Kept"; else -> "Delete this reminder?" }, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.error)
+                Text(when (d.status) { Status.DONE -> "Reminder deleted"; Status.CANCELLED -> "Kept"; else -> t("Delete this reminder?") }, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.error)
                 Text(d.reminder.title, style = MaterialTheme.typography.titleLarge)
             }
         }
         DetailLine(HIcons.Clock, Fmt.dateTime(d.reminder.at.toLocal(), now.toLocalDate()))
         if (d.status == Status.PENDING) FlowRow(Modifier.padding(top = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button(onClick = { s.confirmDelete(d.id) }, colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)) { Text("Delete") }
-            TextButton(onClick = { s.cancelDelete(d.id) }) { Text("Keep it") }
+            Button(onClick = { s.confirmDelete(d.id) }, colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.error)) { Text(t("Delete")) }
+            TextButton(onClick = { s.cancelDelete(d.id) }) { Text(t("Keep it")) }
         }
     }
 }
@@ -514,7 +552,7 @@ internal fun EditSheet(plan: Plan, now: LocalDateTime, onSave: (Plan) -> Unit, o
         Column(Modifier.padding(horizontal = 20.dp).padding(bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
             Text("Edit ${kindName(plan.kind).lowercase()}", style = MaterialTheme.typography.titleLarge)
             OutlinedTextField(
-                title, { title = it }, label = { Text("What") }, singleLine = true,
+                title, { title = it }, label = { Text(t("What")) }, singleLine = true,
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences), modifier = Modifier.fillMaxWidth().testTag("edit-title"),
             )
             if (plan.kind != Kind.TIMER && at != null) Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -522,14 +560,14 @@ internal fun EditSheet(plan: Plan, now: LocalDateTime, onSave: (Plan) -> Unit, o
                 OutlinedButton(onClick = { pick = "time" }, modifier = Modifier.weight(1f)) { Icon(HIcons.Clock, null, Modifier.size(18.dp)); Spacer(Modifier.width(8.dp)); Text(Fmt.time(at!!.toLocalTime())) }
             }
             if (plan.kind == Kind.TIMER || (plan.kind == Kind.EVENT && at != null)) OutlinedTextField(
-                minutes, { v -> minutes = v.filter { it.isDigit() || it == '.' }.take(5) }, label = { Text("Length in minutes") }, singleLine = true,
+                minutes, { v -> minutes = v.filter { it.isDigit() || it == '.' }.take(5) }, label = { Text(t("Length in minutes")) }, singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), modifier = Modifier.fillMaxWidth(),
             )
             if (plan.kind == Kind.REMINDER || plan.kind == Kind.EVENT) {
-                Text("Repeats", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(t("Repeats"), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     val weekly = at?.dayOfWeek?.name?.take(2)?.let { "FREQ=WEEKLY;BYDAY=$it" } ?: "FREQ=WEEKLY"
-                    listOf("" to "Never", "FREQ=DAILY" to "Daily", weekly to "Weekly").forEach { (rule, label) ->
+                    listOf("" to t("Never"), "FREQ=DAILY" to t("Daily"), weekly to t("Weekly")).forEach { (rule, label) ->
                         val on = repeat == rule || (label == "Weekly" && repeat.startsWith("FREQ=WEEKLY") && repeat != "FREQ=DAILY")
                         if (on) Button(onClick = {}) { Text(label) } else OutlinedButton(onClick = { repeat = rule }) { Text(label) }
                     }
@@ -539,10 +577,10 @@ internal fun EditSheet(plan: Plan, now: LocalDateTime, onSave: (Plan) -> Unit, o
             Button(
                 onClick = { onSave(plan.copy(title = title.trim().ifBlank { plan.title }, at = at, minutes = minutes.toDoubleOrNull()?.takeIf { it > 0 } ?: plan.minutes, rrule = repeat)) },
                 modifier = Modifier.fillMaxWidth().testTag("edit-save"),
-            ) { Text("Save changes") }
+            ) { Text(t("Save changes")) }
         }
     }
     val cur = at
     if (pick == "date" && cur != null) PickDate(cur.toLocalDate(), now.toLocalDate(), onPicked = { at = it.atTime(cur.toLocalTime()); pick = "" }, onDismiss = { pick = "" })
-    if (pick == "time" && cur != null) PickTime(cur.toLocalTime(), "Pick a time", onPicked = { t: LocalTime -> at = cur.toLocalDate().atTime(t); pick = "" }, onDismiss = { pick = "" })
+    if (pick == "time" && cur != null) PickTime(cur.toLocalTime(), t("Pick a time"), onPicked = { t: LocalTime -> at = cur.toLocalDate().atTime(t); pick = "" }, onDismiss = { pick = "" })
 }

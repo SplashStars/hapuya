@@ -14,11 +14,15 @@ android {
         applicationId = "com.hapuya.android"
         minSdk = 29
         targetSdk = 36
-        versionCode = 3
-        versionName = "0.3.0"
+        versionCode = 4
+        versionName = "0.4.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // The on-phone AI engine (LiteRT-LM) ships for 64-bit ARM phones only.
-        ndk { abiFilters += "arm64-v8a" }
+        ndk {
+            abiFilters += "arm64-v8a"
+            // Emulator test builds only (Gate 2 on Android 10): ./gradlew -Pemulator assembleDevDebug
+            if (project.hasProperty("emulator")) abiFilters += "x86_64"
+        }
     }
 
     // Backend URLs only; provider keys never live in the app. Version 1 is offline

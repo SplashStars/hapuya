@@ -40,6 +40,38 @@ data class Receipt(
     val engine: String,
 )
 
+/**
+ * One message from a notification (PRD F3). Only stored after [com.hapuya.android.inbox.Exclusions]
+ * passed it. Text is data: Hapuya shows it, never acts on it.
+ */
+data class Message(
+    val id: Long,
+    /** The notification's key, to find its live reply action. */
+    val key: String,
+    val pkg: String,
+    val app: String,
+    /** The chat or sender, as the notification names it. */
+    val conversation: String,
+    val text: String,
+    val time: Long,
+    val read: Boolean = false,
+    val priority: Boolean = false,
+    val canReply: Boolean = false,
+)
+
+/** The user's choices about apps and contacts (PRD F8). */
+data class Rules(
+    /** Apps whose notifications Hapuya never reads. */
+    val excludedApps: Set<String> = emptySet(),
+    /** Apps where an AI may draft replies (on-phone AI only). Default: all. */
+    val noDraftApps: Set<String> = emptySet(),
+    /** "pkg|conversation" pairs where a reply the user wrote may be sent without a Confirm tap. */
+    val autoSend: Set<String> = emptySet(),
+    /** Daily briefing times, minutes after midnight; -1 = off. */
+    val morning: Int = 7 * 60 + 30,
+    val evening: Int = 18 * 60 + 30,
+)
+
 /** Encrypts the store's bytes. The phone's Keystore in the app; a pass-through in tests. */
 interface Box {
     fun seal(plain: ByteArray): ByteArray
@@ -83,11 +115,15 @@ class KeystoreBox(private val alias: String = "hapuya_store_v1") : Box {
  * folder: reminders and the activity log. Nothing here leaves the phone.
  * (The planned Room + SQLCipher store replaces this file later; the data is the same.)
  */
-class Store(private val file: File, private val box: Box) {
+class Store(private val file: File, private val box: Box, private val clock: () -> Long = { System.currentTimeMillis() }) {
     private val _reminders = MutableStateFlow<List<Reminder>>(emptyList())
     private val _receipts = MutableStateFlow<List<Receipt>>(emptyList())
     val reminders: StateFlow<List<Reminder>> = _reminders
     val receipts: StateFlow<List<Receipt>> = _receipts
+    private val _messages = MutableStateFlow<List<Message>>(emptyList())
+    val messages: StateFlow<List<Message>> = _messages
+    private val _rules = MutableStateFlow(Rules())
+    val rules: StateFlow<Rules> = _rules
     private var lastId = 0L
 
     init { load() }
@@ -112,10 +148,41 @@ class Store(private val file: File, private val box: Box) {
         save()
     }
 
+    /** Adds a message; a newer message in the same chat from the same notification replaces nothing (each is kept). */
+    @Synchronized
+    fun addMessage(m: Message) {
+        val cutoff = clock() - MESSAGE_DAYS * 86_400_000L
+        val same = _messages.value.any { it.pkg == m.pkg && it.conversation == m.conversation && it.text == m.text && kotlin.math.abs(it.time - m.time) < 120_000 }
+        if (same) return
+        _messages.value = (listOf(m) + _messages.value).filter { it.time >= cutoff }.sortedByDescending { it.time }.take(MAX_MESSAGES)
+        save()
+    }
+
+    @Synchronized
+    fun markRead(pkg: String, conversation: String) {
+        if (_messages.value.none { it.pkg == pkg && it.conversation == conversation && !it.read }) return
+        _messages.value = _messages.value.map { if (it.pkg == pkg && it.conversation == conversation) it.copy(read = true) else it }
+        save()
+    }
+
+    @Synchronized
+    fun removeApp(pkg: String) {
+        _messages.value = _messages.value.filterNot { it.pkg == pkg }
+        save()
+    }
+
+    @Synchronized
+    fun setRules(r: Rules) {
+        _rules.value = r
+        save()
+    }
+
     @Synchronized
     fun log(headline: String, detail: String, command: String, engine: String): Receipt {
-        val r = Receipt(newId(), System.currentTimeMillis(), headline, detail, command, engine)
-        _receipts.value = (listOf(r) + _receipts.value).take(MAX_RECEIPTS)
+        val r = Receipt(newId(), clock(), headline, detail, command, engine)
+        // PRD F9: receipts are kept 90 days.
+        val cutoff = clock() - RECEIPT_DAYS * 86_400_000L
+        _receipts.value = (listOf(r) + _receipts.value).filter { it.time >= cutoff }.take(MAX_RECEIPTS)
         save()
         return r
     }
@@ -124,6 +191,8 @@ class Store(private val file: File, private val box: Box) {
     fun clearAll() {
         _reminders.value = emptyList()
         _receipts.value = emptyList()
+        _messages.value = emptyList()
+        _rules.value = Rules()
         file.delete()
     }
 
@@ -140,7 +209,17 @@ class Store(private val file: File, private val box: Box) {
             _receipts.value = root.optJSONArray("receipts").orEmpty().map {
                 Receipt(it.getLong("id"), it.getLong("time"), it.getString("headline"), it.optString("detail"), it.optString("command"), it.optString("engine"))
             }
-            lastId = (_reminders.value.map { it.id } + _receipts.value.map { it.id }).maxOrNull() ?: 0
+            _messages.value = root.optJSONArray("messages").orEmpty().map {
+                Message(
+                    it.getLong("id"), it.getString("key"), it.getString("pkg"), it.optString("app"), it.optString("conversation"),
+                    it.optString("text"), it.getLong("time"), it.optBoolean("read"), it.optBoolean("priority"), it.optBoolean("canReply"),
+                )
+            }
+            root.optJSONObject("rules")?.let { j ->
+                fun set(k: String) = j.optJSONArray(k)?.let { a -> (0 until a.length()).map { a.getString(it) }.toSet() }.orEmpty()
+                _rules.value = Rules(set("excludedApps"), set("noDraftApps"), set("autoSend"), j.optInt("morning", Rules().morning), j.optInt("evening", Rules().evening))
+            }
+            lastId = (_messages.value.map { it.id } + _reminders.value.map { it.id } + _receipts.value.map { it.id }).maxOrNull() ?: 0
         } catch (e: Exception) {
             // An unreadable file (for example the key was lost in a restore): keep it aside, start clean.
             file.renameTo(File(file.parentFile, file.name + ".unreadable"))
@@ -158,6 +237,14 @@ class Store(private val file: File, private val box: Box) {
                 JSONObject().put("id", it.id).put("time", it.time).put("headline", it.headline).put("detail", it.detail)
                     .put("command", it.command).put("engine", it.engine)
             }))
+            .put("messages", JSONArray(_messages.value.map {
+                JSONObject().put("id", it.id).put("key", it.key).put("pkg", it.pkg).put("app", it.app).put("conversation", it.conversation)
+                    .put("text", it.text).put("time", it.time).put("read", it.read).put("priority", it.priority).put("canReply", it.canReply)
+            }))
+            .put("rules", _rules.value.let { r ->
+                JSONObject().put("excludedApps", JSONArray(r.excludedApps.toList())).put("noDraftApps", JSONArray(r.noDraftApps.toList()))
+                    .put("autoSend", JSONArray(r.autoSend.toList())).put("morning", r.morning).put("evening", r.evening)
+            })
         val tmp = File(file.parentFile, file.name + ".tmp")
         file.parentFile?.mkdirs()
         tmp.writeBytes(box.seal(root.toString().toByteArray()))
@@ -166,5 +253,17 @@ class Store(private val file: File, private val box: Box) {
 
     private fun JSONArray?.orEmpty(): List<JSONObject> = if (this == null) emptyList() else (0 until length()).map { getJSONObject(it) }
 
-    companion object { const val MAX_RECEIPTS = 200 }
+    /** PRD F10: every piece of user data, as one readable JSON document. */
+    @Synchronized
+    fun exportJson(): String {
+        save()
+        return String(box.open(file.readBytes())).let { JSONObject(it).put("exportedAt", java.time.Instant.now().toString()).toString(2) }
+    }
+
+    companion object {
+        const val MAX_RECEIPTS = 2000
+        const val RECEIPT_DAYS = 90
+        const val MAX_MESSAGES = 500
+        const val MESSAGE_DAYS = 7
+    }
 }

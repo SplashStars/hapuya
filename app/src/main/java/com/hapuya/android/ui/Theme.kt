@@ -69,10 +69,67 @@ private val Shape = Shapes(
     large = RoundedCornerShape(22.dp), extraLarge = RoundedCornerShape(28.dp),
 )
 
+/** Accent colours for one palette: primary, its container, and the matching text colours. */
+private data class Accent(val primary: Long, val onPrimary: Long, val container: Long, val onContainer: Long, val secondaryContainer: Long, val onSecondaryContainer: Long)
+
+/** A colour theme the user can pick in Settings. Neutral surfaces stay the same; the accents change. */
+data class Palette(val key: String, val label: String, val swatch: Color)
+
+private class PaletteColors(val light: Accent, val dark: Accent)
+
+private val PALETTES: Map<String, PaletteColors> = mapOf(
+    "green" to PaletteColors(
+        Accent(0xFF0B6B5D, 0xFFFFFFFF, 0xFFA6F2E0, 0xFF00201B, 0xFFCDE8E0, 0xFF06201B),
+        Accent(0xFF8AD6C4, 0xFF00382F, 0xFF005145, 0xFFA6F2E0, 0xFF334B45, 0xFFCDE8E0),
+    ),
+    "ocean" to PaletteColors(
+        Accent(0xFF1E5FA8, 0xFFFFFFFF, 0xFFD4E3FF, 0xFF001C3A, 0xFFDAE2F9, 0xFF131C2B),
+        Accent(0xFFA5C8FF, 0xFF00315E, 0xFF004785, 0xFFD4E3FF, 0xFF3E4759, 0xFFDAE2F9),
+    ),
+    "sunset" to PaletteColors(
+        Accent(0xFFA0410D, 0xFFFFFFFF, 0xFFFFDBCC, 0xFF360F00, 0xFFFFDBCC, 0xFF2C160C),
+        Accent(0xFFFFB693, 0xFF581E00, 0xFF7D2D00, 0xFFFFDBCC, 0xFF5D4034, 0xFFFFDBCC),
+    ),
+    "berry" to PaletteColors(
+        Accent(0xFF8E3A8A, 0xFFFFFFFF, 0xFFFFD6F7, 0xFF39003A, 0xFFF6DAEE, 0xFF271624),
+        Accent(0xFFFFA9F6, 0xFF570458, 0xFF722171, 0xFFFFD6F7, 0xFF544050, 0xFFF6DAEE),
+    ),
+    "graphite" to PaletteColors(
+        Accent(0xFF3C4A5A, 0xFFFFFFFF, 0xFFD6E4F7, 0xFF0F1D2A, 0xFFDCE3EC, 0xFF151C24),
+        Accent(0xFFBAC8DB, 0xFF243241, 0xFF3A4858, 0xFFD6E4F7, 0xFF40474F, 0xFFDCE3EC),
+    ),
+)
+
+val COLOUR_THEMES = listOf(
+    Palette("green", "Hapuya green", Color(0xFF0B6B5D)),
+    Palette("ocean", "Ocean", Color(0xFF1E5FA8)),
+    Palette("sunset", "Sunset", Color(0xFFA0410D)),
+    Palette("berry", "Berry", Color(0xFF8E3A8A)),
+    Palette("graphite", "Graphite", Color(0xFF3C4A5A)),
+    Palette("wallpaper", "Match my wallpaper", Color(0xFF7A9A8E)),
+)
+
+/** True on phones that can take colours from the wallpaper (Android 12+). */
+val wallpaperColours get() = android.os.Build.VERSION.SDK_INT >= 31
+
 @Composable
-fun HapuyaTheme(theme: String = "system", content: @Composable () -> Unit) {
+fun HapuyaTheme(theme: String = "system", palette: String = "green", content: @Composable () -> Unit) {
     val dark = when (theme) { "dark" -> true; "light" -> false; else -> isSystemInDarkTheme() }
-    MaterialTheme(colorScheme = if (dark) Dark else Light, typography = Type, shapes = Shape, content = content)
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val scheme = when {
+        palette == "wallpaper" && wallpaperColours ->
+            if (dark) androidx.compose.material3.dynamicDarkColorScheme(ctx) else androidx.compose.material3.dynamicLightColorScheme(ctx)
+        else -> {
+            val p = PALETTES[palette] ?: PALETTES.getValue("green")
+            val a = if (dark) p.dark else p.light
+            (if (dark) Dark else Light).copy(
+                primary = Color(a.primary), onPrimary = Color(a.onPrimary),
+                primaryContainer = Color(a.container), onPrimaryContainer = Color(a.onContainer),
+                secondaryContainer = Color(a.secondaryContainer), onSecondaryContainer = Color(a.onSecondaryContainer),
+            )
+        }
+    }
+    MaterialTheme(colorScheme = scheme, typography = Type, shapes = Shape, content = content)
 }
 
 /** Icons drawn from Material's open icon set (24 dp), so no extra icon library is bundled. */

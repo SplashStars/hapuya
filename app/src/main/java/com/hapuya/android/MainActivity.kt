@@ -1,5 +1,6 @@
 package com.hapuya.android
 
+import com.hapuya.android.core.t
 import android.Manifest
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -29,8 +30,18 @@ import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.NavigationDrawerItem
+import androidx.compose.material3.rememberDrawerState
+import androidx.compose.material.icons.filled.Menu
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.size
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
@@ -51,6 +62,7 @@ import com.hapuya.android.ui.AiScreen
 import com.hapuya.android.ui.HIcons
 import com.hapuya.android.ui.HapuyaTheme
 import com.hapuya.android.ui.HomeScreen
+import com.hapuya.android.ui.InboxScreen
 import com.hapuya.android.ui.Mark
 import com.hapuya.android.ui.MoreScreen
 import com.hapuya.android.ui.Onboarding
@@ -69,6 +81,12 @@ class MainActivity : ComponentActivity() {
         calendarResult = null
         resumed++
     }
+    /** PRD F10: export every piece of user data to a file the user picks. */
+    private val export = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
+        uri ?: return@registerForActivityResult
+        runCatching { contentResolver.openOutputStream(uri)?.use { it.write(g.store.exportJson().toByteArray()) } }
+            .onSuccess { g.store.log("Data exported", "Everything Hapuya holds, saved as a file you chose", "", "You") }
+    }
     private val askNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { resumed++ }
     private val listen = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
         r.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.takeIf { it.isNotBlank() }?.let { tab = "home"; g.session.submit(it) }
@@ -76,8 +94,9 @@ class MainActivity : ComponentActivity() {
 
     private val voiceIntent get() = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
         .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-        .putExtra(RecognizerIntent.EXTRA_PROMPT, "What should Hapuya do?")
+        .putExtra(RecognizerIntent.EXTRA_PROMPT, "What should ${g.prefs.name} do?")
         .putExtra(RecognizerIntent.EXTRA_PREFER_OFFLINE, true)
+        .apply { if (g.prefs.language.isNotEmpty()) putExtra(RecognizerIntent.EXTRA_LANGUAGE, com.hapuya.android.core.I18n.locale.toLanguageTag()) }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -91,15 +110,20 @@ class MainActivity : ComponentActivity() {
         val voice = packageManager.resolveActivity(voiceIntent, 0) != null
         handle(intent)
         setContent {
-            HapuyaTheme(g.prefs.theme) {
+            HapuyaTheme(g.prefs.theme, g.prefs.palette) {
                 @Suppress("UNUSED_VARIABLE") val tick = resumed
                 if (!g.prefs.onboarded || replayWelcome) {
                     Onboarding(
+                        name = g.prefs.name, onName = g.prefs::chooseName,
                         notificationsOn = g.phone.notificationsOn(),
                         onAllowNotifications = ::allowNotifications,
                         onDone = { g.prefs.setOnboarded(); replayWelcome = false },
                     )
-                } else Root(g, tab, { tab = it }, voice, onMic = { runCatching { listen.launch(voiceIntent) } }, ::go, calendarAllowed = g.phone.hasCalendarAccess(), onReplay = { replayWelcome = true })
+                } else Root(
+                    g, tab, { tab = it }, voice, onMic = { runCatching { listen.launch(voiceIntent) } }, ::go,
+                    calendarAllowed = g.phone.hasCalendarAccess(), onReplay = { replayWelcome = true },
+                    onExport = { runCatching { export.launch("hapuya-data-${java.time.LocalDate.now()}.json") } },
+                )
             }
         }
     }
@@ -118,6 +142,12 @@ class MainActivity : ComponentActivity() {
     private fun handle(intent: Intent?) {
         intent ?: return
         intent.getStringExtra(EXTRA_TAB)?.let { tab = it }
+        // Opened as the phone's assistant (hold the home or side button): start listening at once.
+        if (intent.action == Intent.ACTION_ASSIST || intent.action == Intent.ACTION_VOICE_COMMAND) {
+            intent.action = Intent.ACTION_MAIN
+            tab = "home"
+            if (g.prefs.onboarded) window.decorView.post { runCatching { listen.launch(voiceIntent) } }
+        }
         // An AI app's answer shared back to Hapuya: plain data for the open question, never a command.
         if (intent.action == Intent.ACTION_SEND) {
             intent.getStringExtra(Intent.EXTRA_TEXT)?.let { tab = "home"; g.session.sharedBack(it) }
@@ -142,6 +172,8 @@ class MainActivity : ComponentActivity() {
             NoteAction.OPEN_CLOCK -> g.phone.openClock(false)
             NoteAction.CONNECT_AI -> tab = "ai"
             NoteAction.NOTIFICATION_SETTINGS -> allowNotifications()
+            NoteAction.NOTIFICATION_ACCESS -> runCatching { startActivity(com.hapuya.android.inbox.InboxService.accessSettings()) }
+            NoteAction.OPEN_INBOX -> tab = "inbox"
             NoteAction.ASK_AI_APP -> {
                 val cmd = g.session.waitingForApp ?: return
                 val app = g.ai.apps.value.firstOrNull() ?: return g.session.cancelWaiting()
@@ -156,46 +188,108 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+/** Where the side menu can take you. */
+private data class Place(val key: String, val label: String, val icon: androidx.compose.ui.graphics.vector.ImageVector)
+
+private val PLACES = listOf(
+    Place("home", "Home", Icons.Filled.Home),
+    Place("inbox", "Inbox", HIcons.Chat),
+    Place("upcoming", "Upcoming", HIcons.Bell),
+    Place("ai", "AI", HIcons.Sparkle),
+    Place("more", "Settings", Icons.Filled.Settings),
+)
+
+/**
+ * The app frame. Menus stay out of the way: swipe in from the left edge (or tap the
+ * menu button) to move between Home, Inbox, Upcoming, AI and Settings.
+ */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun Root(g: Graph, tab: String, onTab: (String) -> Unit, voice: Boolean, onMic: () -> Unit, onOpen: (Any) -> Unit, calendarAllowed: Boolean, onReplay: () -> Unit) {
+fun Root(
+    g: Graph, tab: String, onTab: (String) -> Unit, voice: Boolean, onMic: () -> Unit, onOpen: (Any) -> Unit,
+    calendarAllowed: Boolean, onReplay: () -> Unit, onExport: () -> Unit = {},
+) {
     val reminders by g.store.reminders.collectAsState()
     val nowMs = g.brain.now().atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
     val overdue = reminders.count { !it.done && it.rrule.isBlank() && it.at < nowMs }
-    BackHandler(enabled = tab != "home") { onTab("home") }
-    Scaffold(
-        topBar = {
-            TopAppBar(
-                title = {
-                    if (tab == "home") Row(verticalAlignment = Alignment.CenterVertically) { Mark(30); Spacer(Modifier.width(10.dp)); Text("Hapuya", style = MaterialTheme.typography.titleLarge) }
-                    else Text(when (tab) { "upcoming" -> "Upcoming"; "ai" -> "AI"; else -> "More" }, style = MaterialTheme.typography.headlineSmall)
-                },
-                actions = {
-                    if (tab == "home" && g.session.feed.isNotEmpty()) IconButton(onClick = { g.session.clear() }, modifier = Modifier.testTag("new-chat")) { Icon(Icons.Filled.Refresh, "Start over") }
-                },
-                colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
-            )
-        },
-        bottomBar = {
-            NavigationBar {
-                NavigationBarItem(tab == "home", { onTab("home") }, { Icon(Icons.Filled.Home, null) }, label = { Text("Home") }, modifier = Modifier.testTag("tab-home"))
-                NavigationBarItem(
-                    tab == "upcoming", { onTab("upcoming") },
-                    { BadgedBox(badge = { if (overdue > 0) Badge { Text("$overdue") } }) { Icon(HIcons.Bell, null) } },
-                    label = { Text("Upcoming") }, modifier = Modifier.testTag("tab-upcoming"),
+    val messages by g.store.messages.collectAsState()
+    val unreadChats = messages.filter { !it.read }.map { it.pkg to it.conversation }.distinct().size
+    val drawer = rememberDrawerState(DrawerValue.Closed)
+    val scope = rememberCoroutineScope()
+    fun goTo(k: String) { onTab(k); scope.launch { drawer.close() } }
+    BackHandler(enabled = drawer.isOpen) { scope.launch { drawer.close() } }
+    BackHandler(enabled = !drawer.isOpen && tab != "home") { onTab("home") }
+
+    ModalNavigationDrawer(
+        drawerState = drawer,
+        gesturesEnabled = true,
+        drawerContent = {
+            ModalDrawerSheet(Modifier.width(300.dp)) {
+                Column(Modifier.padding(start = 24.dp, end = 24.dp, top = 28.dp, bottom = 16.dp)) {
+                    Mark(48)
+                    Spacer(Modifier.height(14.dp))
+                    Text(g.prefs.name, style = MaterialTheme.typography.headlineSmall)
+                    Text(t("Your assistant"), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+                HorizontalDivider(Modifier.padding(horizontal = 24.dp, vertical = 8.dp))
+                PLACES.forEach { p ->
+                    val badge = when (p.key) { "inbox" -> unreadChats; "upcoming" -> overdue; else -> 0 }
+                    NavigationDrawerItem(
+                        label = { Text(t(p.label), style = MaterialTheme.typography.titleSmall) },
+                        icon = { Icon(p.icon, null) },
+                        badge = {
+                            if (badge > 0) Badge(
+                                containerColor = if (p.key == "upcoming") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+                            ) { Text("$badge") }
+                        },
+                        selected = tab == p.key,
+                        onClick = { goTo(p.key) },
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 2.dp).testTag("tab-${p.key}"),
+                    )
+                }
+                Spacer(Modifier.weight(1f))
+                Text(
+                    t("Tip: swipe in from the left edge to open this menu."),
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(24.dp),
                 )
-                NavigationBarItem(tab == "ai", { onTab("ai") }, { Icon(HIcons.Sparkle, null) }, label = { Text("AI") }, modifier = Modifier.testTag("tab-ai"))
-                NavigationBarItem(tab == "more", { onTab("more") }, { Icon(Icons.Filled.Settings, null) }, label = { Text("More") }, modifier = Modifier.testTag("tab-more"))
             }
         },
-    ) { inner ->
-        // The bottom bar already covers the navigation inset; only add what the keyboard needs beyond it.
-        Box(Modifier.fillMaxSize().padding(inner).consumeWindowInsets(inner).imePadding()) {
-            when (tab) {
-                "upcoming" -> UpcomingScreen(g, onNew = { onTab("home") })
-                "ai" -> AiScreen(g.ai)
-                "more" -> MoreScreen(g, calendarAllowed, onOpen, onReplay)
-                else -> HomeScreen(g, voice, onMic, onOpen)
+    ) {
+        Scaffold(
+            topBar = {
+                TopAppBar(
+                    navigationIcon = {
+                        IconButton(onClick = { scope.launch { drawer.open() } }, modifier = Modifier.testTag("menu")) {
+                            BadgedBox(badge = { if (overdue + unreadChats > 0 && tab == "home") Badge(Modifier.size(8.dp)) }) { Icon(Icons.Filled.Menu, t("Menu")) }
+                        }
+                    },
+                    title = {
+                        if (tab == "home") Row(verticalAlignment = Alignment.CenterVertically) {
+                            Mark(30); Spacer(Modifier.width(10.dp)); Text(g.prefs.name, style = MaterialTheme.typography.titleLarge)
+                        }
+                        else Text(PLACES.firstOrNull { it.key == tab }?.label?.let { t(it) } ?: "", style = MaterialTheme.typography.headlineSmall)
+                    },
+                    actions = {
+                        if (tab == "home" && g.session.feed.isNotEmpty()) IconButton(onClick = { g.session.clear() }, modifier = Modifier.testTag("new-chat")) {
+                            Icon(Icons.Filled.Refresh, t("Start over"))
+                        }
+                    },
+                    colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.background),
+                )
+            },
+        ) { inner ->
+            Box(Modifier.fillMaxSize().padding(inner).consumeWindowInsets(inner).imePadding()) {
+                when (tab) {
+                    "upcoming" -> UpcomingScreen(g, onNew = { onTab("home") })
+                    "inbox" -> InboxScreen(
+                        g, access = g.phone.hasNotificationAccess(), onAllowAccess = { onOpen(NoteAction.NOTIFICATION_ACCESS) },
+                        onRemind = { onTab("home"); g.session.submit(it) },
+                    )
+                    "ai" -> AiScreen(g.ai)
+                    "more" -> MoreScreen(g, calendarAllowed, onOpen, onReplay, onExport)
+                    else -> HomeScreen(g, voice, onMic, onOpen)
+                }
             }
         }
     }

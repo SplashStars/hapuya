@@ -31,12 +31,16 @@ interface Phone {
     /** Adds the event to the user's main calendar. Null if there is no calendar to write to. */
     fun insertEvent(plan: Plan): Long?
     fun deleteEvent(id: Long)
+    fun eventExists(id: Long): Boolean
     fun events(day: LocalDate): List<EventRow>
     /** Opens the Calendar app's "new event" screen with the details filled in. */
     fun openCalendarDraft(plan: Plan): Boolean
     fun openEvent(id: Long)
     fun openClock(timers: Boolean)
     fun notificationsOn(): Boolean
+    /** PRD F4: answers a chat through its notification's own reply action. False if that notification is gone. */
+    fun reply(key: String, text: String): Boolean
+    fun hasNotificationAccess(): Boolean
 }
 
 class AndroidPhone(private val ctx: Context) : Phone {
@@ -119,6 +123,14 @@ class AndroidPhone(private val ctx: Context) : Phone {
         return ctx.contentResolver.insert(CalendarContract.Events.CONTENT_URI, v)?.let { ContentUris.parseId(it) }
     }
 
+    override fun eventExists(id: Long): Boolean {
+        if (!hasCalendarAccess()) return false
+        ctx.contentResolver.query(
+            ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, id), arrayOf(CalendarContract.Events._ID), null, null, null,
+        )?.use { return it.count > 0 }
+        return false
+    }
+
     override fun deleteEvent(id: Long) {
         if (hasCalendarAccess()) ctx.contentResolver.delete(ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, id), null, null)
     }
@@ -163,6 +175,8 @@ class AndroidPhone(private val ctx: Context) : Phone {
     }
 
     override fun notificationsOn() = ctx.getSystemService(NotificationManager::class.java).areNotificationsEnabled()
+    override fun reply(key: String, text: String) = com.hapuya.android.inbox.InboxService.reply(ctx, key, text)
+    override fun hasNotificationAccess() = com.hapuya.android.inbox.InboxService.hasAccess(ctx)
 }
 
 fun secondsOf(minutes: Double) = (minutes * 60).roundToInt()

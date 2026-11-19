@@ -1,5 +1,6 @@
 package com.hapuya.android.ui
 
+import com.hapuya.android.core.t
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -45,8 +46,8 @@ fun PickDate(initial: LocalDate, today: LocalDate, onPicked: (LocalDate) -> Unit
     )
     DatePickerDialog(
         onDismissRequest = onDismiss,
-        confirmButton = { TextButton(onClick = { state.selectedDateMillis?.let { onPicked(it.utcDate()) } }, enabled = state.selectedDateMillis != null) { Text("Next") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        confirmButton = { TextButton(onClick = { state.selectedDateMillis?.let { onPicked(it.utcDate()) } }, enabled = state.selectedDateMillis != null) { Text(t("Next")) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(t("Cancel")) } },
     ) { DatePicker(state = state) }
 }
 
@@ -56,8 +57,8 @@ fun PickTime(initial: LocalTime, title: String, onPicked: (LocalTime) -> Unit, o
     val state = rememberTimePickerState(initialHour = initial.hour, initialMinute = initial.minute, is24Hour = false)
     AlertDialog(
         onDismissRequest = onDismiss,
-        confirmButton = { TextButton(onClick = { onPicked(LocalTime.of(state.hour, state.minute)) }) { Text("Done") } },
-        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        confirmButton = { TextButton(onClick = { onPicked(LocalTime.of(state.hour, state.minute)) }) { Text(t("Done")) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(t("Cancel")) } },
         title = { Text(title, style = MaterialTheme.typography.labelLarge) },
         text = {
             Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -73,7 +74,7 @@ fun PickDateTime(initial: LocalDateTime, now: LocalDateTime, timeOnly: Boolean =
     var date by remember { mutableStateOf(if (timeOnly) initial.toLocalDate() else null) }
     val d = date
     if (d == null) PickDate(initial.toLocalDate(), now.toLocalDate(), onPicked = { date = it }, onDismiss = onDismiss)
-    else PickTime(initial.toLocalTime(), if (timeOnly) "Pick a time" else Fmt2.day(d, now.toLocalDate()), onPicked = { t ->
+    else PickTime(initial.toLocalTime(), if (timeOnly) t("Pick a time") else Fmt2.day(d, now.toLocalDate()), onPicked = { t ->
         // A time-only pick that has already passed today means tomorrow.
         val at = d.atTime(t).let { if (timeOnly && it <= now) it.plusDays(1) else it }
         onPicked(at)

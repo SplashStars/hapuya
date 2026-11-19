@@ -30,9 +30,25 @@ class Prefs(ctx: Context) {
     var theme by mutableStateOf(p.getString("theme", "system") ?: "system")
         private set
 
+    /** Colour theme: green, ocean, sunset, berry, graphite or wallpaper. */
+    var palette by mutableStateOf(p.getString("palette", "green") ?: "green")
+        private set
+    /** The name the user gave their assistant (it answers to it). */
+    var name by mutableStateOf(p.getString("name", "Hapuya") ?: "Hapuya")
+        private set
+    /** "" = the phone's language; otherwise a language tag such as "es". */
+    var language by mutableStateOf(p.getString("language", "") ?: "")
+        private set
+
     fun setOnboarded() { onboarded = true; p.edit().putBoolean("onboarded", true).apply() }
     fun chooseTheme(t: String) { theme = t; p.edit().putString("theme", t).apply() }
-    fun reset() { p.edit().clear().apply(); onboarded = false; theme = "system" }
+    fun choosePalette(k: String) { palette = k; p.edit().putString("palette", k).apply() }
+    fun chooseName(n: String) {
+        name = n.trim().replace(Regex("""\s+"""), " ").take(20).ifBlank { "Hapuya" }
+        p.edit().putString("name", name).apply()
+    }
+    fun chooseLanguage(tag: String) { language = tag; p.edit().putString("language", tag).apply() }
+    fun reset() { p.edit().clear().apply(); onboarded = false; theme = "system"; palette = "green"; name = "Hapuya"; language = ""; com.hapuya.android.core.I18n.apply("") }
 }
 
 /** The app's parts, built once and shared by the screens, the alarm receiver and the download service. */
@@ -44,6 +60,8 @@ class Graph(
     val brain: Brain,
     val prefs: Prefs,
 ) {
+    init { com.hapuya.android.core.I18n.apply(prefs.language) }
+
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
     val session = Session(this, scope)
 
@@ -56,7 +74,8 @@ class Graph(
 
         /** Tests swap in a plain store, a fake phone and a fixed clock. */
         fun build(app: Context, box: Box, phone: Phone?, clock: (() -> LocalDateTime)?): Graph {
-            val store = Store(File(app.filesDir, "hapuya.store"), box)
+            val millis: () -> Long = if (clock != null) ({ clock().atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli() }) else ({ System.currentTimeMillis() })
+            val store = Store(File(app.filesDir, "hapuya.store"), box, millis)
             val ai = AiHub(app)
             val brain = if (clock != null) Brain(ai, clock) else Brain(ai)
             return Graph(store, phone ?: AndroidPhone(app), Scheduler(app, store), ai, brain, Prefs(app))
@@ -69,9 +88,15 @@ class Graph(
 class HapuyaApp : Application() {
     override fun onCreate() {
         super.onCreate()
+        // Started before the first unlock (a reminder alarm after a restart): the main store
+        // can't be opened yet, so leave it alone. LockedBoot handles that case.
+        if (!com.hapuya.android.exec.LockedBoot.unlocked(this)) return
         val g = Graph.get(this)
         // Alarms can be dropped while the app was force-stopped or updated; make sure they are all set.
-        g.scope.launch(Dispatchers.Default) { runCatching { g.scheduler.rescheduleAll() } }
+        g.scope.launch(Dispatchers.Default) {
+            runCatching { g.scheduler.rescheduleAll() }
+            runCatching { com.hapuya.android.exec.BriefingSchedule.scheduleAll(this@HapuyaApp, g.store.rules.value) }
+        }
     }
 
     override fun onTrimMemory(level: Int) {

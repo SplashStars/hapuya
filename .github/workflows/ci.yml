@@ -28,10 +28,16 @@ jobs:
       # caching component under Gradle's separate terms of use.
       - uses: gradle/actions/wrapper-validation@v5
       - uses: gradle/actions/setup-gradle@v5
-      - name: Unit tests, lint, debug build
-        run: ./gradlew testDevDebugUnitTest lintDevDebug assembleDevDebug
+      - name: Unit tests (app screens, Gate 2, rules engine), lint, debug build
+        run: ./gradlew testDevDebugUnitTest :tools:intent-eval:test lintDevDebug assembleDevDebug
+      # Gate 2: no provider keys or credentials inside the APK.
+      - name: Scan the APK for secrets
+        run: python3 tools/check-apk-secrets.py app/build/outputs/apk/dev/debug/app-dev-debug.apk
       - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: reports
-          path: app/build/reports/
+          path: |
+            app/build/reports/
+            app/build/test-results/
+            app/build/shots/

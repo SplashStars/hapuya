@@ -12,7 +12,7 @@ import java.time.format.DateTimeFormatter
 import java.time.temporal.TemporalAdjusters
 import java.util.Locale
 
-enum class Kind { REMINDER, EVENT, ALARM, TIMER }
+enum class Kind { REMINDER, EVENT, ALARM, TIMER, REPLY }
 
 /** What Hapuya is about to do, shown to the user before anything happens. */
 data class Plan(
@@ -27,6 +27,11 @@ data class Plan(
     /** Event length or timer length, in minutes. */
     val minutes: Double? = null,
     val command: String = "",
+    /** Replies: who to, through which app, and the chat's notification key. */
+    val to: String = "",
+    val app: String = "",
+    val pkg: String = "",
+    val key: String = "",
 )
 
 /** A quick answer to a question: either a rewritten command, or "open the pickers". */
@@ -72,6 +77,7 @@ class Brain(private val ai: AiAsk?, private val clock: () -> LocalDateTime = { L
     fun quick(command: String): Understood? {
         val cmd = command.trim().replace(Regex("\\s+"), " ")
         val t0 = System.nanoTime()
+        if (foreign(cmd)) return null
         val byRules = rules(cmd)
         if (mightNeedAi(byRules)) return null
         return Understood(toReply(byRules, cmd), "On-phone rules", (System.nanoTime() - t0) / 1_000_000)
@@ -82,7 +88,8 @@ class Brain(private val ai: AiAsk?, private val clock: () -> LocalDateTime = { L
         val t0 = System.nanoTime()
         fun ms() = (System.nanoTime() - t0) / 1_000_000
         val byRules = rules(cmd)
-        if (!mightNeedAi(byRules)) return Understood(toReply(byRules, cmd), "On-phone rules", ms())
+        val foreign = foreign(cmd)
+        if (!foreign && !mightNeedAi(byRules)) return Understood(toReply(byRules, cmd), "On-phone rules", ms())
         val name = runCatching { ai?.available() }.getOrNull()
             ?: return Understood(toReply(byRules, cmd), "On-phone rules", ms())
         onThinking(name)
@@ -91,7 +98,8 @@ class Brain(private val ai: AiAsk?, private val clock: () -> LocalDateTime = { L
         }
         val byAi = runCatching { mode.decode(raw, cmd, now()) }.getOrNull()
             ?: return Understood(toReply(byRules, cmd), "On-phone rules", ms(), raw, "$name's answer wasn't usable, so the rules were used.")
-        val title = Titles.fromWords(cmd, byAi.intent).ifBlank { byAi.title.replaceFirstChar { it.uppercase() } }
+        // Titles.fromWords reads English; for another language keep the AI's own title.
+        val title = (if (foreign) "" else Titles.fromWords(cmd, byAi.intent)).ifBlank { byAi.title.replaceFirstChar { it.uppercase() } }
         return Understood(toReply(byAi.copy(title = title), cmd), name, ms(), raw)
     }
 
@@ -104,6 +112,11 @@ class Brain(private val ai: AiAsk?, private val clock: () -> LocalDateTime = { L
         val title = Titles.fromWords(cmd, i.intent).ifBlank { i.title.replaceFirstChar { it.uppercase() } }
         return toReply(i.copy(title = title), cmd)
     }
+
+    /** A command in another language: Hapuya's own rules read English, so it goes to the AI. */
+    private fun foreign(cmd: String): Boolean = !I18n.english && !ENGLISH.containsMatchIn(cmd)
+
+    private val ENGLISH = Regex("""\b(remind|alarm|timer|set|add|schedule|meeting|tomorrow|today|tonight|reply|delete|cancel|what's|show|wake)\b""", RegexOption.IGNORE_CASE)
 
     /** The rules couldn't place it, and the words suggest there is something an AI could read. */
     private fun mightNeedAi(i: Intent): Boolean = when {
@@ -152,7 +165,7 @@ class Brain(private val ai: AiAsk?, private val clock: () -> LocalDateTime = { L
         }
     }
 
-    private fun defaultTitle(k: Kind) = when (k) { Kind.ALARM -> "Alarm"; Kind.TIMER -> "Timer"; Kind.EVENT -> "Event"; Kind.REMINDER -> "Reminder" }
+    private fun defaultTitle(k: Kind) = when (k) { Kind.ALARM -> "Alarm"; Kind.TIMER -> "Timer"; Kind.EVENT -> "Event"; Kind.REMINDER -> "Reminder"; Kind.REPLY -> "" }
 
     private fun ask(what: String, cmd: String, draft: Plan): Reply.Ask {
         val today = now().toLocalDate()

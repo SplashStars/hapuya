@@ -30,6 +30,7 @@ enum class Tone { INFO, BLOCKED, PROBLEM }
 enum class NoteAction(val label: String) {
     OPEN_CLOCK("Open Clock"), CONNECT_AI("Connect an AI"), ASK_AI_APP("Ask an AI app"), REMIND_INSTEAD("Remind me instead"),
     NOTIFICATION_SETTINGS("Turn on notifications"), OPEN_UPCOMING("Open Upcoming"),
+    NOTIFICATION_ACCESS("Allow notification access"), OPEN_INBOX("Open Inbox"),
 }
 
 sealed interface Undo {
@@ -45,7 +46,14 @@ sealed interface Open {
 }
 
 /** The receipt: what was done, in plain words. */
-data class Done(val headline: String, val detail: String, val undo: Undo? = null, val open: Open? = null, val warning: String = "")
+/**
+ * The receipt: what was done, in plain words. [needsYou] marks a result that only half
+ * worked (Gate 2: never say "done" when it isn't); [fix] is the one tap that sorts it.
+ */
+data class Done(
+    val headline: String, val detail: String, val undo: Undo? = null, val open: Open? = null, val warning: String = "",
+    val needsYou: Boolean = false, val fix: NoteAction? = null,
+)
 
 /** How a reply was reached, for "How I understood this". */
 data class How(val engine: String, val ms: Long, val aiSaid: String = "", val note: String = "")
@@ -92,11 +100,27 @@ class Session(private val g: Graph, private val scope: CoroutineScope) {
 
     private fun openQuestion(): Question? = (feed.lastOrNull() as? Question)?.takeIf { it.answered == null }
 
+    /**
+     * Commands may start with the assistant's name ("Ada, remind me…", "Hey Ada set a timer").
+     * The name is taken off before the command is read. "Hapuya" always works too.
+     */
+    fun withoutName(text: String): String {
+        val names = listOf(g.prefs.name, "Hapuya").filter { it.isNotBlank() }.distinct().joinToString("|") { Regex.escape(it) }
+        val r = Regex("""^\s*(?:(?:hey|hi|hello|ok|okay|yo)[\s,]+)?(?:$names)(?![\p{L}\p{N}])[\s,:;!.\-]*""", RegexOption.IGNORE_CASE)
+        return text.replace(r, "").trim()
+    }
+
     fun submit(text: String) {
-        val said = text.trim()
-        if (said.isEmpty() || busy) return
+        val raw = text.trim()
+        if (raw.isEmpty() || busy) return
         val q = openQuestion()
-        feed += UserSaid(nextId(), said)
+        feed += UserSaid(nextId(), raw)
+        val said = withoutName(raw)
+        if (said.isEmpty()) {
+            feed += Note(nextId(), Tone.INFO, "I'm here", "What can I do for you? For example “Remind me tomorrow at 9 to call Mum”.")
+            return
+        }
+        if (q == null && replyCommand(said)) return
         if (q != null) {
             replace(q.id, q.copy(answered = said))
             run(g.brain.combine(q.ask, said))
@@ -199,14 +223,17 @@ class Session(private val g: Graph, private val scope: CoroutineScope) {
         replace(planId, c.copy(status = Status.WORKING, error = ""))
         fun finish(d: Done?) {
             val now = find<PlanCard>(planId) ?: return
-            if (d == null) replace(planId, now.copy(status = Status.FAILED, error = "That didn't work. Nothing was changed."))
-            else {
-                g.store.log(d.headline, d.detail, p.command, c.how.engine)
+            if (d == null) {
+                g.store.log("Failed", "${p.title} · nothing was changed", p.command, c.how.engine)
+                replace(planId, now.copy(status = Status.FAILED, error = "That didn't work. Nothing was changed."))
+            } else {
+                g.store.log((if (d.needsYou) "Needs you: " else "") + d.headline, d.detail, p.command, c.how.engine)
                 replace(planId, now.copy(status = Status.DONE, done = d))
             }
         }
         when (p.kind) {
             Kind.REMINDER -> finish(remind(p))
+            Kind.REPLY -> finish(sendReply(p))
             Kind.TIMER -> finish(timer(p))
             Kind.ALARM -> finish(alarm(p))
             Kind.EVENT -> {
@@ -214,6 +241,46 @@ class Session(private val g: Graph, private val scope: CoroutineScope) {
                 else requestCalendar?.invoke { granted -> finish(if (granted) event(p) else draftEvent(p)) } ?: finish(draftEvent(p))
             }
         }
+    }
+
+    // --- replies (PRD F4) ---
+
+    /** "Reply to Ada: running 10 minutes late" -> a reply card for Ada's chat. True if handled. */
+    private fun replyCommand(said: String): Boolean {
+        val m = REPLY.matchEntire(said) ?: return false
+        val who = m.groupValues[1].trim().trim('"', '“', '”')
+        val body = m.groupValues[2].trim().trim('"', '“', '”')
+        if (who.isEmpty() || body.isEmpty()) return false
+        val how = How("On-phone rules", 0)
+        if (!g.phone.hasNotificationAccess()) {
+            feed += Note(nextId(), Tone.INFO, "I need notification access to reply", "Turn on notification access and Hapuya can answer chats through their own reply button.", listOf(NoteAction.NOTIFICATION_ACCESS), how = how)
+            return true
+        }
+        val chats = g.store.messages.value.filter { it.conversation.contains(who, ignoreCase = true) }
+        val chat = chats.firstOrNull { it.canReply } ?: chats.firstOrNull()
+        if (chat == null) {
+            feed += Note(nextId(), Tone.INFO, "I can't find a chat with $who", "Hapuya can reply to chats that sent you a notification recently. Open the Inbox to see them.", listOf(NoteAction.OPEN_INBOX), how = how)
+            return true
+        }
+        val plan = Plan(Kind.REPLY, body.replaceFirstChar { it.uppercase() }, command = said, to = chat.conversation, app = chat.app, pkg = chat.pkg, key = chat.key)
+        val card = PlanCard(nextId(), plan, how)
+        feed += card
+        // PRD F8: send without the Confirm tap only where the user turned on auto-send for this contact.
+        if ("${chat.pkg}|${chat.conversation}" in g.store.rules.value.autoSend) confirm(card.id)
+        return true
+    }
+
+    private fun sendReply(p: Plan): Done? {
+        if (!g.phone.reply(p.key, p.title)) return null
+        return Done("Sent", "To ${p.to} on ${p.app}: “${p.title}”")
+    }
+
+    /** Sends a reply typed or chosen in the Inbox. The Send tap there is the approval. */
+    fun replyFromInbox(m: com.hapuya.android.data.Message, text: String, engine: String = "You"): Boolean {
+        val ok = g.phone.reply(m.key, text)
+        g.store.log(if (ok) "Sent" else "Failed", "To ${m.conversation} on ${m.app}: “$text”", "", engine)
+        if (ok) g.store.markRead(m.pkg, m.conversation)
+        return ok
     }
 
     private fun whenText(p: Plan): String = listOfNotNull(
@@ -224,12 +291,19 @@ class Session(private val g: Graph, private val scope: CoroutineScope) {
     private fun remind(p: Plan): Done? {
         val at = p.at ?: return null
         val r = g.scheduler.add(p.title, at, p.rrule)
-        val warning = when {
-            !g.phone.notificationsOn() -> "Notifications are off, so this reminder can't alert you."
-            !g.scheduler.exact() -> "Your phone may deliver this a few minutes late."
-            else -> ""
+        // Verify: read it back from the store and from the phone's alarm list.
+        if (g.store.reminder(r.id) == null || !g.scheduler.isScheduled(r.id)) {
+            g.scheduler.delete(r.id)
+            return null
         }
-        return Done("Reminder set", "${p.title} · ${whenText(p)}", Undo.OfReminder(r.id), Open.Upcoming, warning)
+        val detail = "${p.title} · ${whenText(p)}"
+        if (!g.phone.notificationsOn()) return Done(
+            "Saved, but it can't alert you", detail, Undo.OfReminder(r.id), Open.Upcoming,
+            "Notifications are off for Hapuya, so this reminder can't reach you. Turn them on and it will.",
+            needsYou = true, fix = NoteAction.NOTIFICATION_SETTINGS,
+        )
+        val warning = if (!g.scheduler.exact()) "Your phone may deliver this a few minutes late." else ""
+        return Done("Reminder set", detail, Undo.OfReminder(r.id), Open.Upcoming, warning)
     }
 
     private fun timer(p: Plan): Done? {
@@ -252,11 +326,16 @@ class Session(private val g: Graph, private val scope: CoroutineScope) {
 
     private fun event(p: Plan): Done? {
         val id = runCatching { g.phone.insertEvent(p) }.getOrNull() ?: return draftEvent(p)
+        // Verify: the event must be readable back from the calendar.
+        if (!runCatching { g.phone.eventExists(id) }.getOrDefault(false)) return null
         return Done("Added to your calendar", "${p.title} · ${whenText(p)}", Undo.OfEvent(id), Open.Event(id))
     }
 
     private fun draftEvent(p: Plan): Done? =
-        if (g.phone.openCalendarDraft(p)) Done("Opened your calendar", "${p.title} · ${whenText(p)}", warning = "Tap Save there to finish. Allow calendar access and Hapuya adds events by itself.")
+        if (g.phone.openCalendarDraft(p)) Done(
+            "Waiting for you in Calendar", "${p.title} · ${whenText(p)}",
+            warning = "Tap Save in your calendar to finish. Allow calendar access and Hapuya adds events by itself.", needsYou = true,
+        )
         else null
 
     fun undo(planId: Long) {
@@ -352,4 +431,8 @@ class Session(private val g: Graph, private val scope: CoroutineScope) {
     fun cancelWaiting() { waitingForApp = null }
 
     fun clear() { feed.clear(); waitingForApp = null }
+
+    companion object {
+        private val REPLY = Regex("""^\s*(?:please\s+)?(?:reply|text|message|answer|send a (?:message|text))\s+(?:to\s+)?(.+?)\s*(?::|,|\s+that\s+|\s+saying\s+|\s+say\s+|\s+-\s+)\s*(.+)$""", RegexOption.IGNORE_CASE)
+    }
 }

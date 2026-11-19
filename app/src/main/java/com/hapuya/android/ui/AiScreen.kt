@@ -1,5 +1,6 @@
 package com.hapuya.android.ui
 
+import com.hapuya.android.core.t
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -102,7 +103,7 @@ fun AiScreen(ai: AiHub, modifier: Modifier = Modifier) {
                     Spacer(Modifier.width(12.dp))
                     Column {
                         Text(
-                            when { !allowed -> "AI is off"; using != null -> "AI is on"; else -> "AI is allowed, none ready yet" },
+                            when { !allowed -> t("AI is off"); using != null -> t("AI is on"); else -> "AI is allowed, none ready yet" },
                             style = MaterialTheme.typography.titleLarge,
                         )
                         using?.takeIf { allowed }?.let { Text("Using: $it", style = MaterialTheme.typography.bodyMedium) }
@@ -117,31 +118,31 @@ fun AiScreen(ai: AiHub, modifier: Modifier = Modifier) {
                 Spacer(Modifier.height(14.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     Button(onClick = { if (allowed) connect() else consent = true }, enabled = !connecting, modifier = Modifier.testTag("connect")) {
-                        Text(if (allowed) "Check again" else "Connect my AI")
+                        Text(if (allowed) t("Check again") else t("Connect my AI"))
                     }
-                    if (allowed) TextButton(onClick = { confirmOff = true }) { Text("Turn AI off") }
+                    if (allowed) TextButton(onClick = { confirmOff = true }) { Text(t("Turn AI off")) }
                 }
             }
         }
 
         // --- what Hapuya can use ---
-        Text("What Hapuya can use", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp, start = 4.dp))
+        Text(t("What Hapuya can use"), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp, start = 4.dp))
         Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow), modifier = Modifier.fillMaxWidth()) {
             Column {
                 SourceRow(HIcons.Rules, "Hapuya's own rules", "Always on · offline · instant", ok = true)
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                 val pct: (Long) -> Float = { (it.toFloat() / ModelStore.SIZE).coerceIn(0f, 1f) }
                 when (val m = model) {
-                    ModelState.Ready -> SourceRow(HIcons.Chip, "Offline AI model", "Ready · works with no internet", ok = true, action = "Delete", onAction = { confirmDeleteModel = true })
-                    is ModelState.Downloading -> SourceRow(HIcons.Download, "Offline AI model", "Downloading · ${(pct(m.bytes) * 100).toInt()}% of 2.6 GB", progress = pct(m.bytes), action = "Pause", onAction = { ai.stopModelDownload() })
-                    is ModelState.Checking -> SourceRow(HIcons.Shield, "Offline AI model", "Checking the file is genuine…", progress = pct(m.bytes))
-                    is ModelState.Paused -> SourceRow(HIcons.Download, "Offline AI model", "Paused at ${(pct(m.bytes) * 100).toInt()}% of 2.6 GB", action = if (allowed) "Resume" else null, onAction = { if (ai.onWifi()) ai.startModelDownload() else mobileData = true })
-                    is ModelState.Failed -> SourceRow(HIcons.Download, "Offline AI model", m.message, action = if (allowed) "Try again" else null, onAction = { if (ai.onWifi()) ai.startModelDownload() else mobileData = true })
-                    ModelState.Missing -> SourceRow(HIcons.Download, "Offline AI model", "Not downloaded · 2.6 GB, then works offline", action = if (allowed) "Download" else null, onAction = { if (ai.onWifi()) ai.startModelDownload() else mobileData = true })
+                    ModelState.Ready -> SourceRow(HIcons.Chip, t("Offline AI model"), "Ready · works with no internet", ok = true, action = t("Delete"), onAction = { confirmDeleteModel = true })
+                    is ModelState.Downloading -> SourceRow(HIcons.Download, t("Offline AI model"), "Downloading · ${(pct(m.bytes) * 100).toInt()}% of 2.6 GB", progress = pct(m.bytes), action = "Pause", onAction = { ai.stopModelDownload() })
+                    is ModelState.Checking -> SourceRow(HIcons.Shield, t("Offline AI model"), "Checking the file is genuine…", progress = pct(m.bytes))
+                    is ModelState.Paused -> SourceRow(HIcons.Download, t("Offline AI model"), "Paused at ${(pct(m.bytes) * 100).toInt()}% of 2.6 GB", action = if (allowed) "Resume" else null, onAction = { if (ai.onWifi()) ai.startModelDownload() else mobileData = true })
+                    is ModelState.Failed -> SourceRow(HIcons.Download, t("Offline AI model"), m.message, action = if (allowed) t("Try again") else null, onAction = { if (ai.onWifi()) ai.startModelDownload() else mobileData = true })
+                    ModelState.Missing -> SourceRow(HIcons.Download, t("Offline AI model"), "Not downloaded · 2.6 GB, then works offline", action = if (allowed) t("Download") else null, onAction = { if (ai.onWifi()) ai.startModelDownload() else mobileData = true })
                 }
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                 SourceRow(
-                    HIcons.Phone, "Phone's built-in AI",
+                    HIcons.Phone, t("Phone's built-in AI"),
                     when (builtIn) {
                         BuiltIn.READY -> "Ready · works offline"
                         BuiltIn.DOWNLOADABLE -> "This phone supports it · set up when you connect"
@@ -159,7 +160,7 @@ fun AiScreen(ai: AiHub, modifier: Modifier = Modifier) {
                 ) else SourceRow(HIcons.Link, "AI running on this phone", if (allowed) "None found" else "Looked for when you connect")
                 HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
                 SourceRow(
-                    HIcons.Apps, "AI apps",
+                    HIcons.Apps, t("AI apps"),
                     if (apps.isNotEmpty()) "${apps.joinToString { it.name }} · Hapuya hands over a command when you ask" else if (allowed) "None installed (ChatGPT, Gemini, Claude…)" else "Linked when you connect",
                     ok = apps.isNotEmpty(),
                 )
@@ -186,7 +187,7 @@ fun AiScreen(ai: AiHub, modifier: Modifier = Modifier) {
     // --- one approval ---
     if (consent) ModalBottomSheet(onDismissRequest = { consent = false }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
         Column(Modifier.padding(horizontal = 24.dp).padding(bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
-            Text("Connect your AI?", style = MaterialTheme.typography.headlineSmall)
+            Text(t("Connect your AI?"), style = MaterialTheme.typography.headlineSmall)
             Text("After you allow, Hapuya does this by itself:", style = MaterialTheme.typography.bodyLarge)
             listOf(
                 HIcons.Phone to "Turns on your phone's built-in AI, if it has one",
@@ -204,8 +205,8 @@ fun AiScreen(ai: AiHub, modifier: Modifier = Modifier) {
                 "Only the words of a command are used. No messages, contacts, passwords or banking details. You can turn this off at any time.",
                 style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
             )
-            Button(onClick = { connect() }, modifier = Modifier.fillMaxWidth().testTag("allow")) { Text("Allow and connect") }
-            TextButton(onClick = { consent = false }, modifier = Modifier.fillMaxWidth()) { Text("Not now") }
+            Button(onClick = { connect() }, modifier = Modifier.fillMaxWidth().testTag("allow")) { Text(t("Allow and connect")) }
+            TextButton(onClick = { consent = false }, modifier = Modifier.fillMaxWidth()) { Text(t("Not now")) }
         }
     }
 
@@ -213,7 +214,7 @@ fun AiScreen(ai: AiHub, modifier: Modifier = Modifier) {
     steps?.let { list ->
         ModalBottomSheet(onDismissRequest = { if (!connecting) steps = null }, sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)) {
             Column(Modifier.padding(horizontal = 24.dp).padding(bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                Text(if (connecting) "Setting up…" else "All set", style = MaterialTheme.typography.headlineSmall)
+                Text(if (connecting) t("Setting up…") else t("All set"), style = MaterialTheme.typography.headlineSmall)
                 list.forEach { st ->
                     Row(verticalAlignment = Alignment.Top) {
                         when (st.state) {
@@ -234,7 +235,7 @@ fun AiScreen(ai: AiHub, modifier: Modifier = Modifier) {
                         if (using != null) "Hapuya will now use $using when its own rules need help." else "No AI is ready yet. Hapuya keeps working with its own rules in the meantime.",
                         style = MaterialTheme.typography.bodyMedium,
                     )
-                    Button(onClick = { steps = null }, modifier = Modifier.fillMaxWidth().testTag("connect-done")) { Text("Done") }
+                    Button(onClick = { steps = null }, modifier = Modifier.fillMaxWidth().testTag("connect-done")) { Text(t("Done")) }
                 }
             }
         }
@@ -258,8 +259,8 @@ fun AiScreen(ai: AiHub, modifier: Modifier = Modifier) {
         onDismissRequest = { confirmDeleteModel = false },
         title = { Text("Delete the offline AI model?") },
         text = { Text("This frees 2.6 GB. You can download it again later.") },
-        confirmButton = { TextButton(onClick = { confirmDeleteModel = false; scope.launch { ai.deleteModel() } }) { Text("Delete", color = MaterialTheme.colorScheme.error) } },
-        dismissButton = { TextButton(onClick = { confirmDeleteModel = false }) { Text("Keep it") } },
+        confirmButton = { TextButton(onClick = { confirmDeleteModel = false; scope.launch { ai.deleteModel() } }) { Text(t("Delete"), color = MaterialTheme.colorScheme.error) } },
+        dismissButton = { TextButton(onClick = { confirmDeleteModel = false }) { Text(t("Keep it")) } },
     )
 }
 
@@ -311,7 +312,7 @@ private fun Advanced(ai: AiHub) {
                         busy = false
                     }
                 }) { Text("Find models") }
-                Button(enabled = !busy && url.isNotBlank() && modelName.isNotBlank(), onClick = { ask = true }) { Text("Save") }
+                Button(enabled = !busy && url.isNotBlank() && modelName.isNotBlank(), onClick = { ask = true }) { Text(t("Save")) }
             }
             if (status.isNotBlank()) Text(status, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
@@ -326,7 +327,7 @@ private fun Advanced(ai: AiHub) {
                     ". Nothing else is sent. Your key is stored encrypted on this phone only.",
             )
         },
-        confirmButton = { TextButton(onClick = { ai.saveServer(url, modelName, key); key = ""; ask = false; status = "Saved." }) { Text("Allow") } },
-        dismissButton = { TextButton(onClick = { ask = false }) { Text("Cancel") } },
+        confirmButton = { TextButton(onClick = { ai.saveServer(url, modelName, key); key = ""; ask = false; status = "Saved." }) { Text(t("Allow")) } },
+        dismissButton = { TextButton(onClick = { ask = false }) { Text(t("Cancel")) } },
     )
 }

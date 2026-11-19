@@ -17,22 +17,27 @@ object Fmt {
     private val DAY_YEAR = DateTimeFormatter.ofPattern("EEE d MMM yyyy", Locale.ENGLISH)
     private val LONG_DAY = DateTimeFormatter.ofPattern("EEEE d MMMM", Locale.ENGLISH)
 
-    fun time(t: LocalTime): String = t.format(TIME).lowercase(Locale.ENGLISH)
+    fun time(t: LocalTime): String =
+        if (I18n.english) t.format(TIME).lowercase(Locale.ENGLISH)
+        else t.format(DateTimeFormatter.ofLocalizedTime(java.time.format.FormatStyle.SHORT).withLocale(I18n.locale))
 
     fun day(d: LocalDate, today: LocalDate): String = when (ChronoUnit.DAYS.between(today, d)) {
-        0L -> "Today"
-        1L -> "Tomorrow"
-        -1L -> "Yesterday"
-        else -> d.format(if (d.year == today.year) DAY else DAY_YEAR)
+        0L -> t("Today")
+        1L -> t("Tomorrow")
+        -1L -> t("Yesterday")
+        else -> if (I18n.english) d.format(if (d.year == today.year) DAY else DAY_YEAR)
+        else d.format(DateTimeFormatter.ofLocalizedDate(java.time.format.FormatStyle.MEDIUM).withLocale(I18n.locale))
     }
 
-    fun longDay(d: LocalDate): String = d.format(LONG_DAY)
+    fun longDay(d: LocalDate): String =
+        if (I18n.english) d.format(LONG_DAY) else d.format(DateTimeFormatter.ofLocalizedDate(java.time.format.FormatStyle.FULL).withLocale(I18n.locale))
 
     fun dateTime(dt: LocalDateTime, today: LocalDate): String = "${day(dt.toLocalDate(), today)}, ${time(dt.toLocalTime())}"
 
     /** "in 20 min", "in 3 hours", "in 2 days"; "" once it has passed or is far away. */
     fun away(dt: LocalDateTime, now: LocalDateTime): String {
         val mins = ChronoUnit.MINUTES.between(now, dt)
+        if (!I18n.english) return ""
         return when {
             mins < 0 -> ""
             mins < 1 -> "now"

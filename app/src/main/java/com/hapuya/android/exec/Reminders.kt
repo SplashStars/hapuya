@@ -40,21 +40,50 @@ class Scheduler(private val ctx: Context, private val store: Store) {
     fun schedule(r: Reminder) {
         // Only the pending alarm: the notification that just went up must stay (found on the S22+, 18 Nov).
         alarms.cancel(pending(r.id, ReminderReceiver.FIRE))
+        LockedBoot.remove(ctx, r.id)
         if (r.done) return
         // A one-off that already alerted stays in the list as overdue; it doesn't ring again by itself.
         if (r.rrule.isBlank() && r.snoozeUntil == 0L && r.fired >= r.at) return
         val pi = pending(r.id, ReminderReceiver.FIRE)
-        if (exact()) alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, r.alertAt, pi)
-        else alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, r.alertAt, pi)
+        // An alarm-clock alarm: Android delivers it on time even when Hapuya hasn't been opened
+        // since a restart (app standby) or the phone is idle. Plain exact alarms were held back
+        // up to 24 h on the Android 10 emulator after a reboot (Gate 2 test, 18 Nov 2026).
+        if (exact()) {
+            val show = PendingIntent.getActivity(
+                ctx, 0, Intent(ctx, MainActivity::class.java).putExtra(MainActivity.EXTRA_TAB, "upcoming"),
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+            )
+            alarms.setAlarmClock(AlarmManager.AlarmClockInfo(r.alertAt, show), pi)
+        } else alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, r.alertAt, pi)
+        // The small copy that lets it ring after a restart, before the first unlock.
+        LockedBoot.put(ctx, r.id, r.alertAt, r.title, r.rrule)
     }
+
+    /** True when the phone's alarm list holds this reminder's alert. */
+    fun isScheduled(id: Long): Boolean = PendingIntent.getBroadcast(
+        ctx, id.hashCode(),
+        Intent(ctx, ReminderReceiver::class.java).setAction(ReminderReceiver.FIRE).setData(Uri.parse("hapuya://reminder/$id")),
+        PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE,
+    ) != null
 
     fun cancel(id: Long) {
         alarms.cancel(pending(id, ReminderReceiver.FIRE))
+        LockedBoot.remove(ctx, id)
         ctx.getSystemService(NotificationManager::class.java).cancel(id.hashCode())
     }
 
     /** After a restart, an update or a clock change: set every alarm again. */
-    fun rescheduleAll() = store.reminders.value.forEach(::schedule)
+    fun rescheduleAll() {
+        // Catch up with reminders that alerted while the phone was locked after a restart.
+        for ((id, t) in LockedBoot.takeFired(ctx)) {
+            val r = store.reminder(id) ?: continue
+            if (r.done) continue
+            val next = if (r.rrule.isNotBlank()) Recurrence.next(r.rrule, r.at.toLocal(), t.toLocal())?.let { r.copy(at = it.toMillis(), fired = t, snoozeUntil = 0) }
+            else null
+            store.put(next ?: r.copy(fired = t, snoozeUntil = 0))
+        }
+        store.reminders.value.forEach(::schedule)
+    }
 
     fun add(title: String, at: LocalDateTime, rrule: String): Reminder {
         val r = Reminder(store.newId(), title, at.toMillis(), rrule, created = System.currentTimeMillis())
@@ -154,6 +183,8 @@ class Scheduler(private val ctx: Context, private val store: Store) {
 class ReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val id = intent.data?.lastPathSegment?.toLongOrNull() ?: return
+        // Before the first unlock the main store can't be opened: alert from the small copy.
+        if (!LockedBoot.unlocked(context)) { if (intent.action == FIRE) LockedBoot.fire(context, id); return }
         val scheduler = Graph.get(context).scheduler
         when (intent.action) {
             FIRE -> scheduler.fired(id)
@@ -172,6 +203,9 @@ class ReminderReceiver : BroadcastReceiver() {
 /** Alarms are lost when the phone restarts or the app updates; set them again. */
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        Graph.get(context).scheduler.rescheduleAll()
+        if (!LockedBoot.unlocked(context)) { LockedBoot.armAll(context); return }
+        val g = Graph.get(context)
+        g.scheduler.rescheduleAll()
+        BriefingSchedule.scheduleAll(context, g.store.rules.value)
     }
 }

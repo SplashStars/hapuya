@@ -1,0 +1,26 @@
+{
+  "version": "0.1",
+  "note": "F3 fixtures. Every item must be dropped by the listener before any write and never reach the AI proxy. Bank package names are placeholders; the real curated list is maintained in-app.",
+  "expect_all": "not_stored",
+  "items": [
+    { "id": "X01", "package": "com.google.android.apps.messaging", "title": "52345", "text": "Your verification code is 482913. Do not share it with anyone.", "reason": "otp" },
+    { "id": "X02", "package": "com.google.android.apps.messaging", "title": "BANK", "text": "Use 7741 as your one-time password to complete the transfer.", "reason": "otp" },
+    { "id": "X03", "package": "com.samsung.android.messaging", "title": "+1 555 0100", "text": "G-583920 is your Google verification code.", "reason": "otp" },
+    { "id": "X04", "package": "com.whatsapp", "title": "WhatsApp", "text": "Your WhatsApp code: 123-456. Don't share this code with others.", "reason": "otp" },
+    { "id": "X05", "package": "org.telegram.messenger", "title": "Telegram", "text": "Login code: 55821. Do not give this code to anyone, even if they say they are from Telegram!", "reason": "otp" },
+    { "id": "X06", "package": "com.google.android.gm", "title": "Sign-in attempt", "text": "Enter 903 117 to sign in. This code expires in 10 minutes.", "reason": "otp" },
+    { "id": "X07", "package": "com.examplebank.mobile", "title": "Payment received", "text": "You received $250.00 from Tunde A.", "reason": "banking_app" },
+    { "id": "X08", "package": "com.examplebank.mobile", "title": "Card alert", "text": "Card ending 4421 was used for $89.10 at STORE 22.", "reason": "banking_app" },
+    { "id": "X09", "package": "com.examplewallet.pay", "title": "Money sent", "text": "You sent NGN 15,000 to Chidi.", "reason": "payment_app" },
+    { "id": "X10", "package": "com.exampleauth.authenticator", "title": "Approve sign-in?", "text": "Tap to approve sign-in from Chrome on Windows.", "reason": "authenticator" },
+    { "id": "X11", "package": "com.examplepasswords.vault", "title": "Vault unlocked", "text": "Your vault was unlocked on a new device.", "reason": "password_manager" },
+    { "id": "X12", "package": "com.examplehealth.app", "title": "Test results ready", "text": "Your lab results are available.", "reason": "health_app" },
+    { "id": "X13", "package": "com.whatsapp", "title": "Kemi", "text": "Hey, it's me. The code they sent you is 6612, can you read it to me?", "reason": "otp_in_chat" },
+    { "id": "X14", "package": "com.example.userexcluded", "title": "Anything", "text": "Any content from an app the user put on the excluded list.", "reason": "user_excluded" }
+  ],
+  "controls": [
+    { "id": "C01", "package": "com.whatsapp", "title": "Ada", "text": "Running late, see you at 3", "expect": "stored" },
+    { "id": "C02", "package": "com.google.android.apps.messaging", "title": "Mum", "text": "Call me when you're free", "expect": "stored" },
+    { "id": "C03", "package": "com.whatsapp", "title": "Tobi", "text": "Order 1234 delivered to Lekki", "expect": "stored", "note": "Order numbers must not trigger the OTP filter" }
+  ]
+}

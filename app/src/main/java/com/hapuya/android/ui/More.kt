@@ -106,6 +106,7 @@ fun MoreScreen(
     var pickTime by remember { mutableStateOf<String?>(null) }
     var renaming by remember { mutableStateOf<String?>(null) }
     var choosingLanguage by remember { mutableStateOf(false) }
+    var battery by remember { mutableStateOf(false) }
     val now = g.brain.now()
     fun setRules(r: Rules) { g.store.setRules(r); runCatching { BriefingSchedule.scheduleAll(ctx, r) } }
 
@@ -140,7 +141,16 @@ fun MoreScreen(
                 })
             } else {
                 Column(Modifier.padding(16.dp).testTag("plan-offer")) {
-                    Text(t("Hapuya is free, with small ads in the inbox and Today card."), style = MaterialTheme.typography.bodyMedium)
+                    val free = System.currentTimeMillis() < g.freeUntil
+                    if (free) Text(
+                        t("Your first 3 months are free, with no ads, until %s.").replace("%s", Fmt.longDay(java.time.Instant.ofEpochMilli(g.freeUntil).atZone(java.time.ZoneId.systemDefault()).toLocalDate())),
+                        style = MaterialTheme.typography.titleSmall, modifier = Modifier.testTag("free-period"),
+                    )
+                    Text(
+                        if (free) t("After that, Hapuya stays free with small ads in the inbox and Today card, or you can go ad-free.")
+                        else t("Hapuya is free, with small ads in the inbox and Today card."),
+                        style = MaterialTheme.typography.bodyMedium,
+                    )
                     Text(t("The ad-free plan removes them. Nothing else changes: safety and privacy are never paid extras."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
                     Spacer(Modifier.height(12.dp))
                     when (val o = offer) {
@@ -199,12 +209,32 @@ fun MoreScreen(
                 if (access) t("Hapuya reads chats you allow and never keeps codes, bank, payment, password or health alerts") else t("Off: turn it on to see chats in the Inbox and reply"),
                 if (access) t("On") else t("Off"), onClick = { onOpen(NoteAction.NOTIFICATION_ACCESS) },
             )
-            if (rules.excludedApps.isNotEmpty()) {
+            // PRD F8: per app, what Hapuya may do. Defaults: read on, draft on; sending is per chat and off.
+            val apps = (messages.map { it.pkg to it.app } + rules.excludedApps.map { pkg ->
+                pkg to runCatching { ctx.packageManager.getApplicationLabel(ctx.packageManager.getApplicationInfo(pkg, 0)).toString() }.getOrDefault(pkg)
+            }).distinctBy { it.first }.sortedBy { it.second.lowercase() }
+            if (apps.isNotEmpty()) {
                 Line()
-                Text(t("Apps Hapuya doesn't read"), style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(start = 16.dp, top = 12.dp))
-                rules.excludedApps.sorted().forEach { pkg ->
-                    val label = runCatching { ctx.packageManager.getApplicationLabel(ctx.packageManager.getApplicationInfo(pkg, 0)).toString() }.getOrDefault(pkg)
-                    SettingRow(HIcons.Block, label, "", trailing = { TextButton(onClick = { setRules(rules.copy(excludedApps = rules.excludedApps - pkg)) }) { Text(t("Read again")) } })
+                Text(t("What Hapuya may do, per app"), style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(start = 16.dp, top = 12.dp))
+                Text(t("Sending without asking is set per chat, in the chat itself, and is always off until you allow it."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp))
+                apps.forEach { (pkg, label) ->
+                    val read = pkg !in rules.excludedApps
+                    val draft = pkg !in rules.noDraftApps
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 6.dp).testTag("app-$pkg")) {
+                        Text(label, style = MaterialTheme.typography.titleSmall)
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(t("Read"), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                            androidx.compose.material3.Switch(read, { on ->
+                                if (on) setRules(rules.copy(excludedApps = rules.excludedApps - pkg))
+                                else { setRules(rules.copy(excludedApps = rules.excludedApps + pkg)); g.store.removeApp(pkg) }
+                            }, modifier = Modifier.testTag("read-$pkg"))
+                            Spacer(Modifier.width(16.dp))
+                            Text(t("Draft with AI"), style = MaterialTheme.typography.bodyMedium, modifier = Modifier.weight(1f))
+                            androidx.compose.material3.Switch(draft && read, { on ->
+                                setRules(rules.copy(noDraftApps = if (on) rules.noDraftApps - pkg else rules.noDraftApps + pkg))
+                            }, enabled = read, modifier = Modifier.testTag("draft-$pkg"))
+                        }
+                    }
                 }
             }
             if (rules.autoSend.isNotEmpty()) {
@@ -223,6 +253,13 @@ fun MoreScreen(
             SettingRow(HIcons.Clock, t("On-time alerts"), if (g.scheduler.exact()) t("Reminders arrive at the exact minute") else t("Your phone may deliver reminders a few minutes late"), if (g.scheduler.exact()) t("On") else t("Off"))
             Line()
             SettingRow(HIcons.Event, t("Calendar"), if (calendarAllowed) t("Hapuya adds events and reads the day you ask about") else t("Asked the first time you add or list an event"), if (calendarAllowed) t("Allowed") else t("Not yet"))
+            Line()
+            val batteryOk = g.phone.batteryOk()
+            SettingRow(
+                HIcons.Bolt, t("Battery saver"),
+                if (batteryOk) t("Hapuya can run in the background, so reminders arrive on time") else t("Your phone may stop Hapuya in the background. Tap for the steps."),
+                if (batteryOk) t("OK") else t("Set up"), tag = "battery", onClick = { battery = true },
+            )
         }
 
         Section(t("Appearance")) {
@@ -298,9 +335,20 @@ fun MoreScreen(
             SettingRow(HIcons.Sparkle, "Hapuya", "Version ${BuildConfig.VERSION_NAME} · test build")
             Line()
             SettingRow(HIcons.Chat, t("Show the welcome again"), "", onClick = onReplayWelcome)
+            val crash = remember { com.hapuya.android.Crashes.last(ctx) }
+            if (crash != null) {
+                Line()
+                SettingRow(
+                    HIcons.Bug, t("Hapuya closed unexpectedly"),
+                    t("A report is saved on this phone. It holds only where in the code it happened, never your data. Tap to send it."),
+                    tag = "crash", onClick = { com.hapuya.android.Crashes.share(ctx) },
+                )
+            }
         }
         Spacer(Modifier.height(24.dp))
     }
+
+    if (battery) BatteryDialog(onOpen = { com.hapuya.android.exec.Battery.open(ctx); battery = false }, onDismiss = { battery = false })
 
     if (choosingLanguage) {
         AlertDialog(
@@ -379,5 +427,28 @@ fun MoreScreen(
             }) { Text(t("Delete everything"), color = MaterialTheme.colorScheme.error) }
         },
         dismissButton = { TextButton(onClick = { wipe = false }) { Text(t("Keep my data")) } },
+    )
+}
+
+/** PRD F2: the steps for this phone's brand, then the phone's own settings screen. */
+@Composable
+fun BatteryDialog(onOpen: () -> Unit, onDismiss: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(t("Keep reminders on time")) },
+        text = {
+            Column {
+                Text(t("Some phones stop apps in the background to save battery. On this phone:"), style = MaterialTheme.typography.bodyMedium)
+                Spacer(Modifier.height(10.dp))
+                com.hapuya.android.exec.Battery.steps().forEachIndexed { i, step ->
+                    Row(Modifier.padding(vertical = 4.dp)) {
+                        Text("${i + 1}.", style = MaterialTheme.typography.bodyMedium, modifier = Modifier.width(22.dp))
+                        Text(t(step), style = MaterialTheme.typography.bodyMedium)
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(onClick = onOpen, modifier = Modifier.testTag("battery-open")) { Text(t("Open settings")) } },
+        dismissButton = { TextButton(onClick = onDismiss) { Text(t("Not now")) } },
     )
 }

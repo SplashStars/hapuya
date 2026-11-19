@@ -12,6 +12,9 @@ import java.time.format.DateTimeFormatter
 import java.time.temporal.TemporalAdjusters
 import java.util.Locale
 
+/** How well a connected AI understood the quality check (PRD F13). */
+enum class Quality(val label: String) { FULL("Full"), BASIC("Basic"), NOT_USABLE("Not usable") }
+
 enum class Kind { REMINDER, EVENT, ALARM, TIMER, REPLY }
 
 /** What Hapuya is about to do, shown to the user before anything happens. */
@@ -59,6 +62,8 @@ interface AiAsk {
     /** The name of the AI that would answer, or null if none is connected. */
     suspend fun available(): String?
     suspend fun ask(system: String, user: String): String
+    /** False when the quality check found this AI not usable: the rules then work alone. */
+    fun usable(name: String): Boolean = true
 }
 
 /**
@@ -92,6 +97,7 @@ class Brain(private val ai: AiAsk?, private val clock: () -> LocalDateTime = { L
         if (!foreign && !mightNeedAi(byRules)) return Understood(toReply(byRules, cmd), "On-phone rules", ms())
         val name = runCatching { ai?.available() }.getOrNull()
             ?: return Understood(toReply(byRules, cmd), "On-phone rules", ms())
+        if (ai?.usable(name) == false) return Understood(toReply(byRules, cmd), "On-phone rules", ms(), note = "$name didn't pass the quality check, so the rules were used.")
         onThinking(name)
         val raw = runCatching { ai!!.ask(mode.systemPrompt(), mode.userMessage(cmd)) }.getOrElse {
             return Understood(toReply(byRules, cmd), "On-phone rules", ms(), note = "$name didn't answer (${it.message ?: it.javaClass.simpleName}), so the rules were used.")
@@ -101,6 +107,30 @@ class Brain(private val ai: AiAsk?, private val clock: () -> LocalDateTime = { L
         // Titles.fromWords reads English; for another language keep the AI's own title.
         val title = (if (foreign) "" else Titles.fromWords(cmd, byAi.intent)).ifBlank { byAi.title.replaceFirstChar { it.uppercase() } }
         return Understood(toReply(byAi.copy(title = title), cmd), name, ms(), raw)
+    }
+
+    /**
+     * PRD F13 quality check, run after set-up: five everyday commands the rules already answer,
+     * put to the AI the way real commands are. Each counts when the AI reaches the same action
+     * and time as the rules. 5 or 4 = Full, 3 or 2 = Basic, fewer = Not usable (the rules carry on alone).
+     */
+    suspend fun qualityCheck(): Quality {
+        val a = ai ?: return Quality.NOT_USABLE
+        val probes = listOf(
+            "Remind me tomorrow at 9 to call Mum",
+            "Add lunch with Tobi on Friday at 1pm",
+            "Set an alarm for 6:30am",
+            "Remind me every Monday at 8am to plan the week",
+            "Set a timer for 12 minutes",
+        )
+        var score = 0
+        for (p in probes) {
+            val expected = rules(p)
+            val raw = runCatching { a.ask(mode.systemPrompt(), mode.userMessage(p)) }.getOrNull() ?: continue
+            val got = runCatching { mode.decode(raw, p, now()) }.getOrNull() ?: continue
+            if (got.intent == expected.intent && got.whenLocal == expected.whenLocal) score++
+        }
+        return when { score >= 4 -> Quality.FULL; score >= 2 -> Quality.BASIC; else -> Quality.NOT_USABLE }
     }
 
     /** The text handed to an AI app (ChatGPT, Gemini…) when the user asks one for help. */

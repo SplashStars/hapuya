@@ -167,6 +167,12 @@ private fun Welcome(g: Graph, onSend: (String) -> Unit, onOpen: (Any) -> Unit) {
     val next = reminders.filter { !it.done && it.at >= nowMs - 60_000 }.minByOrNull { it.at }
     val messages by g.store.messages.collectAsState()
     val brief = remember(reminders, messages, now.hour) { com.hapuya.android.exec.Brief.build(g, now) }
+    var batteryDialog by remember { mutableStateOf(false) }
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    if (batteryDialog) BatteryDialog(
+        onOpen = { com.hapuya.android.exec.Battery.open(ctx); g.prefs.setBatteryTipDone(); batteryDialog = false },
+        onDismiss = { g.prefs.setBatteryTipDone(); batteryDialog = false },
+    )
     LazyColumn(contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxSize()) {
         item {
             Column(Modifier.padding(top = 8.dp, bottom = 4.dp)) {
@@ -174,11 +180,15 @@ private fun Welcome(g: Graph, onSend: (String) -> Unit, onOpen: (Any) -> Unit) {
                     when (now.hour) { in 5..11 -> t("Good morning"); in 12..16 -> t("Good afternoon"); in 17..21 -> t("Good evening"); else -> t("Hello") },
                     style = MaterialTheme.typography.displaySmall,
                 )
-                Text(if (g.prefs.name == "Hapuya") t("What can I take off your hands?") else "It's ${g.prefs.name}. What can I take off your hands?", style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(if (g.prefs.name == "Hapuya") t("What can I take off your hands?") else t("It's %s. What can I take off your hands?").replace("%s", g.prefs.name), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         }
         if (!g.phone.notificationsOn()) item {
             Banner(HIcons.Bell, t("Notifications are off"), t("Reminders can't alert you until you turn them on."), t("Turn on")) { onOpen(com.hapuya.android.NoteAction.NOTIFICATION_SETTINGS) }
+        }
+        // PRD F2: on phones that stop background apps, offer the battery steps once there is a reminder to protect.
+        else if (reminders.any { !it.done } && !g.prefs.batteryTipDone && !g.phone.batteryOk()) item {
+            Banner(HIcons.Bolt, t("Keep reminders on time"), t("This phone may stop Hapuya in the background. It takes a minute to fix."), t("Show me")) { batteryDialog = true }
         }
         if (next != null && brief.empty) item {
             Card(
@@ -233,7 +243,7 @@ private fun TodayCard(b: com.hapuya.android.exec.Brief, now: LocalDateTime, onOp
     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow), modifier = Modifier.fillMaxWidth().testTag("today")) {
         Column(Modifier.padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Text("TODAY · ${Fmt.longDay(b.day).uppercase()}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.weight(1f))
+                Text("${t("Today").uppercase(com.hapuya.android.core.I18n.locale)} · ${Fmt.longDay(b.day).uppercase(com.hapuya.android.core.I18n.locale)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.weight(1f))
             }
             Text(b.summary(now), style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 6.dp))
             // Events and reminders in one timeline, in time order.
@@ -241,10 +251,13 @@ private fun TodayCard(b: com.hapuya.android.exec.Brief, now: LocalDateTime, onOp
                 b.dueToday.map { r -> Triple(r.at.toLocal(), HIcons.Bell, r.title to Fmt.time(r.at.toLocal().toLocalTime())) }
             timeline.sortedBy { it.first }.take(5).forEach { (_, icon, t) -> DetailLine(icon, t.first, t.second) }
             if (b.overdue.isNotEmpty()) Row(Modifier.clip(RoundedCornerShape(8.dp)).clickable { onOpen(Open.Upcoming) }) {
-                DetailLine(Icons.Filled.Warning, "${b.overdue.size} overdue", b.overdue.first().title)
+                DetailLine(Icons.Filled.Warning, t("%s overdue").replace("%s", "${b.overdue.size}"), b.overdue.first().title)
             }
             if (b.unreadChats.isNotEmpty()) Row(Modifier.clip(RoundedCornerShape(8.dp)).clickable { onOpen(com.hapuya.android.NoteAction.OPEN_INBOX) }) {
-                DetailLine(HIcons.Chat, "${b.unreadChats.size} unread chat${if (b.unreadChats.size == 1) "" else "s"}", b.unreadChats.take(3).joinToString())
+                DetailLine(HIcons.Chat, (if (b.unreadChats.size == 1) t("1 unread chat") else t("%s unread chats")).replace("%s", "${b.unreadChats.size}"), b.unreadChats.take(3).joinToString())
+            }
+            if (b.followUps.isNotEmpty()) Row(Modifier.clip(RoundedCornerShape(8.dp)).clickable { onOpen(com.hapuya.android.NoteAction.OPEN_INBOX) }.testTag("follow-ups")) {
+                DetailLine(HIcons.Send, t("To follow up"), b.followUps.take(3).joinToString())
             }
         }
     }

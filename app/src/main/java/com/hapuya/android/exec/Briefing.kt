@@ -26,8 +26,10 @@ data class Brief(
     val overdue: List<Reminder>,
     val unreadChats: List<String>,
     val calendarAllowed: Boolean,
+    /** Chats that wrote more than a day ago and haven't had a reply from Hapuya since. */
+    val followUps: List<String> = emptyList(),
 ) {
-    val empty get() = events.isEmpty() && dueToday.isEmpty() && overdue.isEmpty() && unreadChats.isEmpty()
+    val empty get() = events.isEmpty() && dueToday.isEmpty() && overdue.isEmpty() && unreadChats.isEmpty() && followUps.isEmpty()
 
     /** "2 events, 3 reminders, 1 overdue, 4 unread chats" */
     fun counts(): String = listOfNotNull(
@@ -35,17 +37,23 @@ data class Brief(
         dueToday.size.takeIf { it > 0 }?.let { "$it reminder${if (it == 1) "" else "s"}" },
         overdue.size.takeIf { it > 0 }?.let { "$it overdue" },
         unreadChats.size.takeIf { it > 0 }?.let { "$it unread chat${if (it == 1) "" else "s"}" },
+        followUps.size.takeIf { it > 0 }?.let { "$it to follow up" },
     ).joinToString(", ").ifEmpty { "Nothing scheduled" }
 
-    /** One plain sentence, written by rules (no AI needed). */
+    /** One plain sentence, written by rules (no AI needed), in the app's language. */
     fun summary(now: LocalDateTime): String {
+        fun t(x: String) = com.hapuya.android.core.t(x)
+        fun names(l: List<String>) = l.take(2).joinToString(t(" and ")) + if (l.size > 2) t(" and others") else ""
         val next = events.firstOrNull { it.allDay || it.begin >= now }
         val parts = buildList {
-            if (next != null) add(if (next.allDay) "${next.title} is on today" else "Next up: ${next.title} at ${Fmt.time(next.begin.toLocalTime())}")
-            if (overdue.isNotEmpty()) add("${overdue.size} reminder${if (overdue.size == 1) " is" else "s are"} overdue")
-            if (unreadChats.isNotEmpty()) add("${unreadChats.take(2).joinToString(" and ")}${if (unreadChats.size > 2) " and others" else ""} wrote to you")
+            if (next != null) add(if (next.allDay) t("%s is on today").replace("%s", next.title) else t("Next up: %1 at %2").replace("%1", next.title).replace("%2", Fmt.time(next.begin.toLocalTime())))
+            if (overdue.isNotEmpty()) add((if (overdue.size == 1) t("1 reminder is overdue") else t("%s reminders are overdue")).replace("%s", "${overdue.size}"))
+            if (unreadChats.isNotEmpty()) add(t("%s wrote to you").replace("%s", names(unreadChats)))
+            if (followUps.isNotEmpty()) add(t("Still waiting for a reply: %s").replace("%s", names(followUps)))
         }
-        return if (parts.isEmpty()) "A clear day: nothing scheduled and nothing waiting." else parts.joinToString(". ") + "."
+        if (parts.isEmpty()) return t("A clear day: nothing scheduled and nothing waiting.")
+        // "9:30 a.m." already ends with a full stop: don't add a second one.
+        return parts.joinToString(" ") { if (it.endsWith(".") || it.endsWith("。")) it else it + if (com.hapuya.android.core.I18n.lang.startsWith("zh")) "。" else "." }
     }
 
     companion object {
@@ -58,7 +66,13 @@ data class Brief(
             val unread = g.store.messages.value.filter { !it.read && it.priority }.map(Message::conversation).distinct()
             val calendar = g.phone.hasCalendarAccess()
             val events = if (calendar) runCatching { g.phone.events(today) }.getOrDefault(emptyList()) else emptyList()
-            return Brief(today, events, due, overdue, unread, calendar)
+            // Follow-ups: the chat's latest message is over a day old and no reply was sent since.
+            val sent = g.store.receipts.value.filter { it.headline == "Sent" }
+            val followUps = g.store.messages.value.filter { it.canReply }.groupBy { it.pkg to it.conversation }
+                .mapNotNull { (_, ms) -> ms.maxByOrNull { it.time } }
+                .filter { last -> nowMs - last.time > 24 * 3_600_000L && sent.none { it.time >= last.time && it.detail.startsWith("To ${last.conversation} on") } }
+                .map(Message::conversation).distinct()
+            return Brief(today, events, due, overdue, unread, calendar, followUps)
         }
     }
 }

@@ -64,7 +64,7 @@ import kotlinx.coroutines.withContext
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun AiScreen(ai: AiHub, modifier: Modifier = Modifier) {
+fun AiScreen(ai: AiHub, brain: com.hapuya.android.core.Brain? = null, modifier: Modifier = Modifier) {
     val allowed by ai.allowed.collectAsState()
     val model by ai.model.collectAsState()
     val builtIn by ai.builtIn.collectAsState()
@@ -80,6 +80,8 @@ fun AiScreen(ai: AiHub, modifier: Modifier = Modifier) {
     var confirmDeleteModel by remember { mutableStateOf(false) }
     var advanced by remember { mutableStateOf(false) }
     var using by remember { mutableStateOf<String?>(null) }
+    var checking by remember { mutableStateOf(false) }
+    val quality by ai.quality.collectAsState()
 
     LaunchedEffect(Unit) { ai.refreshLocal(); ai.refreshBuiltIn() }
     LaunchedEffect(allowed, model, builtIn, server) { using = ai.available() }
@@ -91,6 +93,13 @@ fun AiScreen(ai: AiHub, modifier: Modifier = Modifier) {
         scope.launch {
             runCatching { ai.connectAll { s -> steps = s } }
             connecting = false
+            // PRD F13: check the AI that will be used, and badge it.
+            val name = runCatching { ai.available() }.getOrNull()
+            if (name != null && brain != null) {
+                checking = true
+                runCatching { brain.qualityCheck() }.onSuccess { ai.saveQuality(name, it.label) }
+                checking = false
+            }
         }
     }
 
@@ -106,7 +115,17 @@ fun AiScreen(ai: AiHub, modifier: Modifier = Modifier) {
                             when { !allowed -> t("AI is off"); using != null -> t("AI is on"); else -> t("AI is allowed, none ready yet") },
                             style = MaterialTheme.typography.titleLarge,
                         )
-                        using?.takeIf { allowed }?.let { Text("Using: $it", style = MaterialTheme.typography.bodyMedium) }
+                        using?.takeIf { allowed }?.let { name ->
+                            Text(t("Using: %s").replace("%s", name), style = MaterialTheme.typography.bodyMedium)
+                            val q = quality[name]
+                            if (checking) Text(t("Checking how well it understands…"), style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            else if (q != null) Text(
+                                t("Quality: %s").replace("%s", t(q)) + " · " + t(when (q) { "Full" -> "understands everyday commands well"; "Basic" -> "you'll always see a check before anything happens"; else -> "Hapuya keeps to its own rules" }),
+                                style = MaterialTheme.typography.labelMedium,
+                                color = if (q == "Not usable") MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.testTag("ai-quality"),
+                            )
+                        }
                     }
                 }
                 Spacer(Modifier.height(10.dp))

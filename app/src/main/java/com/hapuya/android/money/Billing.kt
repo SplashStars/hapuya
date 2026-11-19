@@ -36,6 +36,18 @@ sealed interface Offer {
     data class Unavailable(val why: String) : Offer
 }
 
+/**
+ * Commercial model (decided 19 Nov 2026): Hapuya is fully free, with no ads, for the first
+ * 3 months after it is installed. After that it stays free with small ads, or the user
+ * takes the ad-free plan. Counted from the phone's own install time, so nothing is stored or sent.
+ */
+object FreePeriod {
+    const val DAYS = 90L
+    fun endsAt(ctx: Context): Long = runCatching {
+        ctx.packageManager.getPackageInfo(ctx.packageName, 0).firstInstallTime + DAYS * 86_400_000L
+    }.getOrDefault(0L)
+}
+
 /** For tests and phones without Google Play. */
 class NoBilling(adFree: Boolean = false) : Billing {
     override val adFree = MutableStateFlow(adFree)

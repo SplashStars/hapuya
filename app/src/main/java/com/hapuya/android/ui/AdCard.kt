@@ -27,7 +27,7 @@ fun AdSlot(g: Graph, modifier: Modifier = Modifier) {
     val adFree by g.billing.adFree.collectAsState()
     val ad by g.ads.ad.collectAsState()
     val n = ad
-    if (adFree || n == null) return
+    if (adFree || n == null || g.noAds()) return
     val c = MaterialTheme.colorScheme
     val fg = c.onSurface.toArgb(); val sub = c.onSurfaceVariant.toArgb(); val bg = c.surfaceContainerLow.toArgb()
     val accent = c.primary.toArgb(); val onAccent = c.onPrimary.toArgb()

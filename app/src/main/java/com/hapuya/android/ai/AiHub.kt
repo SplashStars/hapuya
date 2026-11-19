@@ -59,6 +59,14 @@ class AiHub(private val ctx: Context) : AiAsk {
     init { refreshLocal() }
 
     /** Re-reads what is saved on the phone. Quick; no network. */
+    private val qualityPrefs = ctx.getSharedPreferences("hapuya_ai_quality", Context.MODE_PRIVATE)
+    /** Quality check results by AI name ("Full", "Basic", "Not usable"). */
+    val quality = MutableStateFlow<Map<String, String>>(qualityPrefs.all.mapNotNull { (k, v) -> (v as? String)?.let { k to it } }.toMap())
+    fun saveQuality(name: String, label: String) {
+        qualityPrefs.edit().putString(name, label).apply()
+        quality.value = quality.value + (name to label)
+    }
+
     fun refreshLocal() {
         allowed.value = OwnAi.allowed(ctx, "scan")
         server.value = OwnAi.server(ctx)?.takeIf { OwnAi.allowed(ctx, "server:" + OwnAi.host(it.baseUrl)) && it.model.isNotBlank() }
@@ -85,6 +93,8 @@ class AiHub(private val ctx: Context) : AiAsk {
 
     /** Any AI that works with no connection. */
     fun hasOfflineAi() = model.value == ModelState.Ready || builtIn.value == BuiltIn.READY || server.value?.let { OwnAi.isOnPhone(it.baseUrl) } == true
+
+    override fun usable(name: String) = quality.value[name] != "Not usable"
 
     override suspend fun available(): String? {
         if (!allowed.value) return null

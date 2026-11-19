@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -14,8 +16,8 @@ android {
         applicationId = "com.hapuya.android"
         minSdk = 29
         targetSdk = 36
-        versionCode = 5
-        versionName = "0.5.0"
+        versionCode = 9
+        versionName = "0.9.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         // Ads (PRD F12). These are Google's public test IDs: they only ever show test ads.
         // The real AdMob IDs go here when the Play listing and AdMob account exist (not secrets).
@@ -51,9 +53,26 @@ android {
         }
     }
 
+    // tools/make-upload-key.ps1 writes this file; it holds the keystore path and passwords.
+    val signingFile = File(System.getProperty("user.home"), ".hapuya/upload-signing.properties")
+    if (signingFile.exists()) {
+        val sp = Properties().apply { signingFile.inputStream().use { load(it) } }
+        signingConfigs.create("upload") {
+            storeFile = File(sp.getProperty("storeFile"))
+            storePassword = sp.getProperty("storePassword")
+            keyAlias = sp.getProperty("keyAlias")
+            keyPassword = sp.getProperty("keyPassword")
+        }
+    }
+
     buildTypes {
         release {
             isMinifyEnabled = true
+            isShrinkResources = true
+            // Upload key for Google Play: read from outside the repo (never committed).
+            // Local test of a release build without the key: ./gradlew -PlocalRelease assembleProdRelease
+            signingConfig = signingConfigs.findByName("upload")
+                ?: if (project.hasProperty("localRelease")) signingConfigs.getByName("debug") else null
             proguardFiles(
                 getDefaultProguardFile("proguard-android-optimize.txt"),
                 "proguard-rules.pro",

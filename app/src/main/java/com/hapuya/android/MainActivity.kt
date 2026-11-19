@@ -292,7 +292,7 @@ fun Root(
                         g, access = g.phone.hasNotificationAccess(), onAllowAccess = { onOpen(NoteAction.NOTIFICATION_ACCESS) },
                         onRemind = { onTab("home"); g.session.submit(it) },
                     )
-                    "ai" -> AiScreen(g.ai)
+                    "ai" -> AiScreen(g.ai, g.brain)
                     "more" -> MoreScreen(g, calendarAllowed, onOpen, onReplay, onExport)
                     else -> HomeScreen(g, voice, onMic, onOpen)
                 }

@@ -40,6 +40,10 @@ class Prefs(ctx: Context) {
     var language by mutableStateOf(p.getString("language", "") ?: "")
         private set
 
+    /** The battery steps were shown once on Home (Settings keeps them). */
+    var batteryTipDone by mutableStateOf(p.getBoolean("batteryTipDone", false))
+        private set
+    fun setBatteryTipDone() { batteryTipDone = true; p.edit().putBoolean("batteryTipDone", true).apply() }
     fun setOnboarded() { onboarded = true; p.edit().putBoolean("onboarded", true).apply() }
     fun chooseTheme(t: String) { theme = t; p.edit().putString("theme", t).apply() }
     fun choosePalette(k: String) { palette = k; p.edit().putString("palette", k).apply() }
@@ -48,7 +52,7 @@ class Prefs(ctx: Context) {
         p.edit().putString("name", name).apply()
     }
     fun chooseLanguage(tag: String) { language = tag; p.edit().putString("language", tag).apply() }
-    fun reset() { p.edit().clear().apply(); onboarded = false; theme = "system"; palette = "green"; name = "Hapuya"; language = ""; com.hapuya.android.core.I18n.apply("") }
+    fun reset() { p.edit().clear().apply(); onboarded = false; theme = "system"; palette = "green"; name = "Hapuya"; language = ""; batteryTipDone = false; com.hapuya.android.core.I18n.apply("") }
 }
 
 /** The app's parts, built once and shared by the screens, the alarm receiver and the download service. */
@@ -61,7 +65,12 @@ class Graph(
     val prefs: Prefs,
     val billing: com.hapuya.android.money.Billing = com.hapuya.android.money.NoBilling(),
     val ads: com.hapuya.android.money.Ads = com.hapuya.android.money.NoAds(),
+    /** End of the 3-month free period with no ads (epoch ms); 0 = over. */
+    var freeUntil: Long = 0,
 ) {
+    /** True while the user sees no ads: in the free period, or on the ad-free plan. */
+    fun noAds(now: Long = System.currentTimeMillis()) = billing.adFree.value || now < freeUntil
+
     init { com.hapuya.android.core.I18n.apply(prefs.language) }
 
     val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
@@ -84,8 +93,9 @@ class Graph(
             // Tests (a fake phone) get no Play Billing and no ad SDK.
             if (phone != null) return Graph(store, phone, Scheduler(app, store), ai, brain, prefs)
             val billing = com.hapuya.android.money.PlayBilling(app)
-            val ads = com.hapuya.android.money.GoogleAds(BuildConfig.ADS_NATIVE_UNIT) { billing.adFree.value }
-            return Graph(store, AndroidPhone(app), Scheduler(app, store), ai, brain, prefs, billing, ads)
+            val freeUntil = com.hapuya.android.money.FreePeriod.endsAt(app)
+            val ads = com.hapuya.android.money.GoogleAds(BuildConfig.ADS_NATIVE_UNIT) { billing.adFree.value || System.currentTimeMillis() < freeUntil }
+            return Graph(store, AndroidPhone(app), Scheduler(app, store), ai, brain, prefs, billing, ads, freeUntil)
         }
 
         fun replaceForTest(g: Graph?) { instance = g }
@@ -95,6 +105,7 @@ class Graph(
 class HapuyaApp : Application() {
     override fun onCreate() {
         super.onCreate()
+        Crashes.install(this)
         // Started before the first unlock (a reminder alarm after a restart): the main store
         // can't be opened yet, so leave it alone. LockedBoot handles that case.
         if (!com.hapuya.android.exec.LockedBoot.unlocked(this)) return

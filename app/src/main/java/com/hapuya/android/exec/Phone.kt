@@ -41,6 +41,8 @@ interface Phone {
     /** PRD F4: answers a chat through its notification's own reply action. False if that notification is gone. */
     fun reply(key: String, text: String): Boolean
     fun hasNotificationAccess(): Boolean
+    /** True when the phone won't hold Hapuya back to save battery (or the brand doesn't need it). */
+    fun batteryOk(): Boolean = true
 }
 
 class AndroidPhone(private val ctx: Context) : Phone {
@@ -177,6 +179,7 @@ class AndroidPhone(private val ctx: Context) : Phone {
     override fun notificationsOn() = ctx.getSystemService(NotificationManager::class.java).areNotificationsEnabled()
     override fun reply(key: String, text: String) = com.hapuya.android.inbox.InboxService.reply(ctx, key, text)
     override fun hasNotificationAccess() = com.hapuya.android.inbox.InboxService.hasAccess(ctx)
+    override fun batteryOk() = !Battery.aggressive() || Battery.exempt(ctx)
 }
 
 fun secondsOf(minutes: Double) = (minutes * 60).roundToInt()

@@ -216,6 +216,20 @@ class ScreensTest {
         rule.runOnIdle { g.prefs.chooseLanguage(""); com.hapuya.android.core.I18n.apply("") }
     }
 
+    /** Commercial model (19 Nov 2026): the first 3 months are free with no ads. */
+    @Test
+    fun firstThreeMonthsHaveNoAds() {
+        g.freeUntil = System.currentTimeMillis() + 30L * 86_400_000
+        assertTrue(g.noAds(), "no ads during the free period")
+        show()
+        rule.onNodeWithTag("menu").performClick(); rule.waitForIdle()
+        rule.onNodeWithTag("tab-more").performClick(); rule.waitForIdle()
+        rule.onNodeWithTag("free-period").assertExists()
+        shot("88-free-period")
+        rule.runOnIdle { g.freeUntil = System.currentTimeMillis() - 1 }
+        assertTrue(!g.noAds(), "ads may show once the free period is over (free plan)")
+    }
+
     @Test
     fun adFreePlanTakesEffectAtOnce() {
         val billing = g.billing as com.hapuya.android.money.NoBilling

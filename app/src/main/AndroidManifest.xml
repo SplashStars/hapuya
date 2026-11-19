@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
 
     <!-- Each permission is tied to one feature (PRD F2). Nothing is asked for at install. -->
     <!-- Reminders: alert at the exact minute, survive a restart, show a notification. -->
@@ -15,6 +16,10 @@
     <uses-permission android:name="android.permission.WRITE_CALENDAR" />
     <!-- Optional AI: the one-off model download, and the user's own AI once they allow it. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Ads are always non-personalised (PRD F12): drop the ad SDK's interest (Topics) and
+         attribution permissions. The advertising ID stays for frequency capping and fraud checks. -->
+    <uses-permission android:name="android.permission.ACCESS_ADSERVICES_TOPICS" tools:node="remove" />
+    <uses-permission android:name="android.permission.ACCESS_ADSERVICES_ATTRIBUTION" tools:node="remove" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />

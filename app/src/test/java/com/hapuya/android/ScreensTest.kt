@@ -7,6 +7,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.junit4.createComposeRule
 import androidx.compose.ui.test.onAllNodesWithTag
+import androidx.compose.ui.test.assertCountEquals
 import androidx.compose.ui.test.onAllNodesWithText
 import androidx.compose.ui.test.onNodeWithTag
 import androidx.compose.ui.test.onNodeWithText
@@ -213,6 +214,27 @@ class ScreensTest {
         rule.onNodeWithText("Confirmar").assertIsDisplayed()
         shot("85-home-spanish")
         rule.runOnIdle { g.prefs.chooseLanguage(""); com.hapuya.android.core.I18n.apply("") }
+    }
+
+    @Test
+    fun adFreePlanTakesEffectAtOnce() {
+        val billing = g.billing as com.hapuya.android.money.NoBilling
+        show()
+        rule.onNodeWithTag("menu").performClick(); rule.waitForIdle()
+        rule.onNodeWithTag("tab-more").performClick(); rule.waitForIdle()
+        rule.onNodeWithTag("plan-offer").assertExists()
+        rule.onNodeWithTag("restore").assertExists()
+        shot("86-plan-free")
+        rule.runOnIdle { billing.adFree.value = true }
+        rule.waitForIdle()
+        rule.onNodeWithTag("plan-on").assertExists()
+        rule.onAllNodesWithTag("plan-offer").assertCountEquals(0)
+        rule.onAllNodesWithTag("ad").assertCountEquals(0)
+        shot("87-plan-ad-free")
+        // A lapsed plan (Play says nothing is held) brings the offer back; no data is touched.
+        rule.runOnIdle { billing.adFree.value = false }
+        rule.waitForIdle()
+        rule.onNodeWithTag("plan-offer").assertExists()
     }
 
     @Test

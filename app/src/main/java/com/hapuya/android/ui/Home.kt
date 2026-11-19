@@ -136,10 +136,10 @@ fun HomeScreen(g: Graph, voice: Boolean, onMic: () -> Unit, onOpen: (Any) -> Uni
             Surface(color = MaterialTheme.colorScheme.tertiaryContainer, modifier = Modifier.fillMaxWidth()) {
                 Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        "Waiting for the AI app's answer. In that app, copy or share its reply back to Hapuya.",
+                        t("Waiting for the AI app's answer. In that app, copy or share its reply back to Hapuya."),
                         style = MaterialTheme.typography.bodySmall, modifier = Modifier.weight(1f), color = MaterialTheme.colorScheme.onTertiaryContainer,
                     )
-                    TextButton(onClick = { s.cancelWaiting() }) { Text("Stop") }
+                    TextButton(onClick = { s.cancelWaiting() }) { Text(t("Stop")) }
                 }
             }
         }
@@ -199,7 +199,10 @@ private fun Welcome(g: Graph, onSend: (String) -> Unit, onOpen: (Any) -> Unit) {
                 }
             }
         }
-        if (!brief.empty) item(key = "today") { TodayCard(brief, now, onOpen) }
+        if (!brief.empty) {
+            item(key = "today") { TodayCard(brief, now, onOpen) }
+            item(key = "ad") { AdSlot(g) }
+        }
         item { Text(t("Try one of these"), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp)) }
         items(EXAMPLES, key = { it.text }) { e ->
             Card(
@@ -234,7 +237,7 @@ private fun TodayCard(b: com.hapuya.android.exec.Brief, now: LocalDateTime, onOp
             }
             Text(b.summary(now), style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 6.dp))
             // Events and reminders in one timeline, in time order.
-            val timeline = b.events.map { e -> Triple(if (e.allDay) e.begin.toLocalDate().atStartOfDay() else e.begin, HIcons.Event, e.title to (if (e.allDay) "all day" else Fmt.time(e.begin.toLocalTime()))) } +
+            val timeline = b.events.map { e -> Triple(if (e.allDay) e.begin.toLocalDate().atStartOfDay() else e.begin, HIcons.Event, e.title to (if (e.allDay) t("all day") else Fmt.time(e.begin.toLocalTime()))) } +
                 b.dueToday.map { r -> Triple(r.at.toLocal(), HIcons.Bell, r.title to Fmt.time(r.at.toLocal().toLocalTime())) }
             timeline.sortedBy { it.first }.take(5).forEach { (_, icon, t) -> DetailLine(icon, t.first, t.second) }
             if (b.overdue.isNotEmpty()) Row(Modifier.clip(RoundedCornerShape(8.dp)).clickable { onOpen(Open.Upcoming) }) {
@@ -378,7 +381,7 @@ private fun PlanView(c: PlanCard, s: Session, now: LocalDateTime, onOpen: (Any) 
         }
         Spacer(Modifier.height(6.dp))
         p.at?.let { DetailLine(HIcons.Clock, Fmt.dateTime(it, now.toLocalDate()), if (done || faded) "" else Fmt.away(it, now)) }
-        p.day?.let { DetailLine(HIcons.Clock, Fmt.day(it, now.toLocalDate()), "all day") }
+        p.day?.let { DetailLine(HIcons.Clock, Fmt.day(it, now.toLocalDate()), t("all day")) }
         if (p.rrule.isNotBlank()) DetailLine(HIcons.Repeat, Fmt.repeats(p.rrule))
         if (p.kind == Kind.TIMER && p.minutes != null) DetailLine(HIcons.Timer, Fmt.length(p.minutes))
         if (p.kind == Kind.REPLY) DetailLine(HIcons.Chat, "To ${p.to}", p.app)
@@ -388,7 +391,7 @@ private fun PlanView(c: PlanCard, s: Session, now: LocalDateTime, onOpen: (Any) 
             Status.PENDING, Status.FAILED, Status.WORKING -> {
                 if (c.error.isNotBlank()) Text(c.error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(top = 8.dp))
                 if (p.kind == Kind.ALARM && p.at != null && p.rrule.isBlank() && java.time.Duration.between(now, p.at).toHours() >= 24) {
-                    Text("More than a day away, so Hapuya will alert you itself instead of the Clock app.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
+                    Text(t("More than a day away, so Hapuya will alert you itself instead of the Clock app."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp))
                 }
                 FlowRow(Modifier.padding(top = 14.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Button(
@@ -409,7 +412,7 @@ private fun PlanView(c: PlanCard, s: Session, now: LocalDateTime, onOpen: (Any) 
                     Row(Modifier.padding(top = 10.dp), verticalAlignment = Alignment.Top) {
                         Icon(Icons.Filled.Info, null, tint = MaterialTheme.colorScheme.tertiary, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
-                        Text(it, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(t(it), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
                 FlowRow(Modifier.padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
@@ -507,7 +510,7 @@ private fun NoteView(n: Note, s: Session, modifier: Modifier) {
 private fun ListView(l: ListCard, onOpen: (Any) -> Unit, modifier: Modifier) {
     HapuyaCard(modifier.testTag("list")) {
         Text(t(l.title), style = MaterialTheme.typography.titleMedium)
-        if (l.rows.isEmpty()) Text(l.empty, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
+        if (l.rows.isEmpty()) Text(t(l.empty), style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 6.dp))
         l.rows.take(8).forEachIndexed { i, r ->
             if (i > 0) HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f))
             Column(Modifier.padding(vertical = 8.dp)) {
@@ -516,7 +519,7 @@ private fun ListView(l: ListCard, onOpen: (Any) -> Unit, modifier: Modifier) {
             }
         }
         if (l.rows.size > 8) Text("and ${l.rows.size - 8} more", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        l.open?.let { o -> if (l.rows.isNotEmpty()) TextButton(onClick = { onOpen(o) }) { Text("See all") } }
+        l.open?.let { o -> if (l.rows.isNotEmpty()) TextButton(onClick = { onOpen(o) }) { Text(t("See all")) } }
     }
 }
 
@@ -528,7 +531,7 @@ private fun DeleteView(d: DeleteCard, s: Session, now: LocalDateTime, modifier: 
             IconBadge(Icons.Filled.Delete, MaterialTheme.colorScheme.error, MaterialTheme.colorScheme.error.copy(alpha = 0.12f))
             Spacer(Modifier.width(12.dp))
             Column {
-                Text(when (d.status) { Status.DONE -> "Reminder deleted"; Status.CANCELLED -> "Kept"; else -> t("Delete this reminder?") }, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.error)
+                Text(when (d.status) { Status.DONE -> t("Reminder deleted"); Status.CANCELLED -> t("Kept"); else -> t("Delete this reminder?") }, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.error)
                 Text(d.reminder.title, style = MaterialTheme.typography.titleLarge)
             }
         }

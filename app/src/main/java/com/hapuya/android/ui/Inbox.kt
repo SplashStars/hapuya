@@ -106,13 +106,13 @@ fun InboxScreen(g: Graph, access: Boolean, onAllowAccess: () -> Unit, onRemind: 
                 Box(Modifier.weight(1f)) {
                     EmptyState(
                         HIcons.Chat, t("See your chats in one place"),
-                        "Allow notification access and Hapuya gathers your messages here, puts the important ones first, and lets you reply in a tap.",
+                        t("Allow notification access and Hapuya gathers your messages here, puts the important ones first, and lets you reply in a tap."),
                         t("Allow notification access"), onAllowAccess,
                     )
                 }
                 PrivacyNote(Modifier.padding(20.dp))
             }
-            list.isEmpty() -> EmptyState(HIcons.Chat, t("No messages yet"), "New chats from WhatsApp, Messages, Telegram and other apps will appear here as they arrive.")
+            list.isEmpty() -> EmptyState(HIcons.Chat, t("No messages yet"), t("New chats from WhatsApp, Messages, Telegram and other apps will appear here as they arrive."))
             else -> LazyColumn(contentPadding = PaddingValues(start = 12.dp, end = 12.dp, top = 4.dp, bottom = 24.dp), modifier = Modifier.fillMaxSize().testTag("inbox")) {
                 val (pri, other) = list.partition { it.priority }
                 if (pri.isNotEmpty()) {
@@ -123,6 +123,7 @@ fun InboxScreen(g: Graph, access: Boolean, onAllowAccess: () -> Unit, onRemind: 
                     item(key = "h-other") { Header(t("Other")) }
                     items(other, key = { "c-${it.pkg}-${it.name}" }) { c -> ChatRow(c, now) { open = c.pkg to c.name } }
                 }
+                item(key = "ad") { AdSlot(g, Modifier.padding(vertical = 8.dp)) }
                 item(key = "privacy") { PrivacyNote(Modifier.padding(12.dp)) }
             }
         }
@@ -146,7 +147,7 @@ private fun PrivacyNote(modifier: Modifier) {
         Icon(HIcons.Shield, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
         Spacer(Modifier.width(8.dp))
         Text(
-            "Never read or kept: one-time codes, bank and payment alerts, authenticator, password and health apps. Messages stay on this phone for 7 days.",
+            t("Never read or kept: one-time codes, bank and payment alerts, authenticator, password and health apps. Messages stay on this phone for 7 days."),
             style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
         )
     }
@@ -235,13 +236,13 @@ private fun ChatSheet(g: Graph, chat: Chat, onRemind: (String) -> Unit, onDismis
                             drafting = true; status = ""
                             scope.launch {
                                 val lines = chat.messages.take(6).reversed().map { "${chat.name}: ${it.text}" }
-                                runCatching { g.ai.draft(lines) }.onSuccess { text = it }.onFailure { status = "The AI couldn't draft a reply right now." }
+                                runCatching { g.ai.draft(lines) }.onSuccess { text = it }.onFailure { status = t("The AI couldn't draft a reply right now.") }
                                 drafting = false
                             }
                         },
                         enabled = !drafting,
                         icon = { if (drafting) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp) else Icon(HIcons.Sparkle, null, Modifier.size(18.dp)) },
-                        label = { Text(if (drafting) "Drafting…" else t("Draft with AI")) },
+                        label = { Text(if (drafting) t("Drafting…") else t("Draft with AI")) },
                         modifier = Modifier.testTag("draft"),
                     )
                 }
@@ -286,7 +287,7 @@ private fun ChatSheet(g: Graph, chat: Chat, onRemind: (String) -> Unit, onDismis
         title = { Text("Send to ${chat.name} without asking?") },
         text = { Text("Replies you tell Hapuya to send to ${chat.name} will go straight away, with no Confirm tap. AI drafts still always wait for you. You can turn this off here at any time.") },
         confirmButton = { TextButton(onClick = { g.store.setRules(rules.copy(autoSend = rules.autoSend + contactKey)); confirmAuto = false }) { Text(t("Allow")) } },
-        dismissButton = { TextButton(onClick = { confirmAuto = false }) { Text("Keep asking") } },
+        dismissButton = { TextButton(onClick = { confirmAuto = false }) { Text(t("Keep asking")) } },
     )
     if (confirmHide) AlertDialog(
         onDismissRequest = { confirmHide = false },
@@ -295,7 +296,7 @@ private fun ChatSheet(g: Graph, chat: Chat, onRemind: (String) -> Unit, onDismis
         confirmButton = {
             TextButton(onClick = {
                 g.store.setRules(rules.copy(excludedApps = rules.excludedApps + chat.pkg)); g.store.removeApp(chat.pkg); confirmHide = false; onDismiss()
-            }) { Text("Stop reading", color = MaterialTheme.colorScheme.error) }
+            }) { Text(t("Stop reading"), color = MaterialTheme.colorScheme.error) }
         },
         dismissButton = { TextButton(onClick = { confirmHide = false }) { Text(t("Cancel")) } },
     )

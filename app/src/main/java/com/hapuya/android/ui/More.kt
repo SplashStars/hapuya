@@ -111,11 +111,11 @@ fun MoreScreen(
 
     Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Section(t("Your assistant")) {
-            SettingRow(HIcons.Sparkle, t("Name"), "Your assistant answers to “${g.prefs.name}”. Say “${g.prefs.name}, remind me…”", g.prefs.name, tag = "rename", onClick = { renaming = g.prefs.name })
+            SettingRow(HIcons.Sparkle, t("Name"), t("Your assistant answers to “%s”. Say “%s, remind me…”").replace("%s", g.prefs.name), g.prefs.name, tag = "rename", onClick = { renaming = g.prefs.name })
             Line()
             SettingRow(
                 HIcons.Mic, t("Use as my phone's assistant"),
-                "Hold the home or side button to talk to ${g.prefs.name} straight away. Pick Hapuya under “Digital assistant app”.",
+                t("Hold the home or side button to talk to %s straight away. Pick Hapuya under “Digital assistant app”.").replace("%s", g.prefs.name),
                 onClick = {
                     val i = android.content.Intent(android.provider.Settings.ACTION_VOICE_INPUT_SETTINGS).addFlags(android.content.Intent.FLAG_ACTIVITY_NEW_TASK)
                     runCatching { ctx.startActivity(i) }.onFailure {
@@ -125,14 +125,54 @@ fun MoreScreen(
             )
         }
 
+        Section(t("Ad-free plan")) {
+            val adFree by g.billing.adFree.collectAsState()
+            val offer by g.billing.offer.collectAsState()
+            val activity = ctx as? android.app.Activity
+            if (adFree) {
+                SettingRow(HIcons.Sparkle, t("You're ad-free"), t("Thank you. Your plan renews through Google Play."), tag = "plan-on")
+                Line()
+                SettingRow(HIcons.Apps, t("Manage subscription"), t("Change or cancel in Google Play"), onClick = {
+                    runCatching {
+                        ctx.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(
+                            "https://play.google.com/store/account/subscriptions?sku=${com.hapuya.android.money.PlayBilling.PRODUCT}&package=${ctx.packageName}")))
+                    }
+                })
+            } else {
+                Column(Modifier.padding(16.dp).testTag("plan-offer")) {
+                    Text(t("Hapuya is free, with small ads in the inbox and Today card."), style = MaterialTheme.typography.bodyMedium)
+                    Text(t("The ad-free plan removes them. Nothing else changes: safety and privacy are never paid extras."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 4.dp))
+                    Spacer(Modifier.height(12.dp))
+                    when (val o = offer) {
+                        is com.hapuya.android.money.Offer.Ready -> androidx.compose.material3.Button(
+                            onClick = { activity?.let { g.billing.buy(it) } }, modifier = Modifier.fillMaxWidth().testTag("go-ad-free"),
+                        ) { Text(t("Go ad-free · %s a year").replace("%s", o.price)) }
+                        is com.hapuya.android.money.Offer.Unavailable -> Text(t(o.why), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        com.hapuya.android.money.Offer.Checking -> Text(t("Checking Google Play…"), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                Line()
+                SettingRow(HIcons.History, t("Restore purchase"), t("Already paid on another phone? Hapuya checks Google Play."), tag = "restore", onClick = { g.billing.refresh() })
+            }
+            if (g.ads.privacyOptionsRequired && activity != null) {
+                Line()
+                SettingRow(HIcons.Shield, t("Ad privacy choices"), "", onClick = { g.ads.privacyOptions(activity) })
+            }
+        }
+
         Section(t("Privacy")) {
-            SettingRow(HIcons.Shield, t("Everything stays on this phone"), "No account, no Hapuya servers. Your data is kept in an encrypted file only this app can open.")
+            SettingRow(HIcons.Shield, t("Everything stays on this phone"), t("No account, no Hapuya servers. Your data is kept in an encrypted file only this app can open."))
+            Line()
+            SettingRow(
+                HIcons.Download, t("What leaves the phone"),
+                t("Only these: ad requests on the free plan (never your messages, contacts or reminders), Google Play for the ad-free plan, and the AI model download if you choose it."),
+            )
             Line()
             SettingRow(HIcons.History, t("What Hapuya stores"), "${reminders.size} reminders · ${messages.size} messages · ${receipts.size} activity records", onClick = { stored = true })
             Line()
-            SettingRow(HIcons.Download, t("Export my data"), "Save everything Hapuya holds as one readable file", tag = "export", onClick = onExport)
+            SettingRow(HIcons.Download, t("Export my data"), t("Save everything Hapuya holds as one readable file"), tag = "export", onClick = onExport)
             Line()
-            SettingRow(HIcons.Block, t("Delete all my data"), "Removes every reminder, message and record from this phone", danger = true, onClick = { wipe = true })
+            SettingRow(HIcons.Block, t("Delete all my data"), t("Removes every reminder, message and record from this phone"), danger = true, onClick = { wipe = true })
         }
 
         Section(t("Daily briefing")) {
@@ -156,33 +196,33 @@ fun MoreScreen(
             val access = g.phone.hasNotificationAccess()
             SettingRow(
                 HIcons.Chat, t("Notification access"),
-                if (access) "Hapuya reads chats you allow and never keeps codes, bank, payment, password or health alerts" else "Off: turn it on to see chats in the Inbox and reply",
+                if (access) t("Hapuya reads chats you allow and never keeps codes, bank, payment, password or health alerts") else t("Off: turn it on to see chats in the Inbox and reply"),
                 if (access) t("On") else t("Off"), onClick = { onOpen(NoteAction.NOTIFICATION_ACCESS) },
             )
             if (rules.excludedApps.isNotEmpty()) {
                 Line()
-                Text("Apps Hapuya doesn't read", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(start = 16.dp, top = 12.dp))
+                Text(t("Apps Hapuya doesn't read"), style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(start = 16.dp, top = 12.dp))
                 rules.excludedApps.sorted().forEach { pkg ->
                     val label = runCatching { ctx.packageManager.getApplicationLabel(ctx.packageManager.getApplicationInfo(pkg, 0)).toString() }.getOrDefault(pkg)
-                    SettingRow(HIcons.Block, label, "", trailing = { TextButton(onClick = { setRules(rules.copy(excludedApps = rules.excludedApps - pkg)) }) { Text("Read again") } })
+                    SettingRow(HIcons.Block, label, "", trailing = { TextButton(onClick = { setRules(rules.copy(excludedApps = rules.excludedApps - pkg)) }) { Text(t("Read again")) } })
                 }
             }
             if (rules.autoSend.isNotEmpty()) {
                 Line()
-                Text("Replies sent without asking", style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(start = 16.dp, top = 12.dp))
+                Text(t("Replies sent without asking"), style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(start = 16.dp, top = 12.dp))
                 rules.autoSend.sorted().forEach { k ->
-                    SettingRow(HIcons.Send, k.substringAfter('|'), "", trailing = { TextButton(onClick = { setRules(rules.copy(autoSend = rules.autoSend - k)) }) { Text("Ask again") } })
+                    SettingRow(HIcons.Send, k.substringAfter('|'), "", trailing = { TextButton(onClick = { setRules(rules.copy(autoSend = rules.autoSend - k)) }) { Text(t("Ask again")) } })
                 }
             }
         }
 
         Section(t("Permissions")) {
             val notif = g.phone.notificationsOn()
-            SettingRow(HIcons.Bell, t("Notifications"), if (notif) "Reminders can alert you" else "Off: reminders can't alert you. Tap to turn on.", if (notif) t("On") else t("Off"), onClick = if (notif) null else ({ onOpen(NoteAction.NOTIFICATION_SETTINGS) }))
+            SettingRow(HIcons.Bell, t("Notifications"), if (notif) t("Reminders can alert you") else t("Off: reminders can't alert you. Tap to turn on."), if (notif) t("On") else t("Off"), onClick = if (notif) null else ({ onOpen(NoteAction.NOTIFICATION_SETTINGS) }))
             Line()
-            SettingRow(HIcons.Clock, t("On-time alerts"), if (g.scheduler.exact()) "Reminders arrive at the exact minute" else "Your phone may deliver reminders a few minutes late", if (g.scheduler.exact()) t("On") else t("Off"))
+            SettingRow(HIcons.Clock, t("On-time alerts"), if (g.scheduler.exact()) t("Reminders arrive at the exact minute") else t("Your phone may deliver reminders a few minutes late"), if (g.scheduler.exact()) t("On") else t("Off"))
             Line()
-            SettingRow(HIcons.Event, t("Calendar"), if (calendarAllowed) "Hapuya adds events and reads the day you ask about" else "Asked the first time you add or list an event", if (calendarAllowed) t("Allowed") else t("Not yet"))
+            SettingRow(HIcons.Event, t("Calendar"), if (calendarAllowed) t("Hapuya adds events and reads the day you ask about") else t("Asked the first time you add or list an event"), if (calendarAllowed) t("Allowed") else t("Not yet"))
         }
 
         Section(t("Appearance")) {
@@ -204,8 +244,8 @@ fun MoreScreen(
                                     .background(if (pal.key == "wallpaper") MaterialTheme.colorScheme.primary else pal.swatch)
                                     .then(if (on) Modifier.border(3.dp, MaterialTheme.colorScheme.onSurface, androidx.compose.foundation.shape.CircleShape) else Modifier),
                                 contentAlignment = Alignment.Center,
-                            ) { if (on) Icon(androidx.compose.material.icons.Icons.Filled.Done, "Selected", tint = androidx.compose.ui.graphics.Color.White) }
-                            Text(pal.label, style = MaterialTheme.typography.labelSmall, maxLines = 2, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                            ) { if (on) Icon(androidx.compose.material.icons.Icons.Filled.Done, t("Selected"), tint = androidx.compose.ui.graphics.Color.White) }
+                            Text(t(pal.label), style = MaterialTheme.typography.labelSmall, maxLines = 2, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                         }
                     }
                 }
@@ -232,7 +272,7 @@ fun MoreScreen(
         }
 
         Section(t("Activity · last 90 days")) {
-            if (receipts.isEmpty()) SettingRow(HIcons.History, "Nothing yet", "Each thing Hapuya does for you is recorded here.")
+            if (receipts.isEmpty()) SettingRow(HIcons.History, t("Nothing yet"), t("Each thing Hapuya does for you is recorded here."))
             else OutlinedTextField(
                 query, { query = it }, placeholder = { Text(t("Search activity")) }, singleLine = true,
                 leadingIcon = { Icon(Icons.Filled.Search, null) },
@@ -251,7 +291,7 @@ fun MoreScreen(
                     Text(Fmt.dateTime(r.time.toLocal(), now.toLocalDate()), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-            if (query.isBlank() && found.size > 5) TextButton(onClick = { allActivity = !allActivity }, modifier = Modifier.padding(horizontal = 8.dp)) { Text(if (allActivity) "Show less" else "Show all (${found.size})") }
+            if (query.isBlank() && found.size > 5) TextButton(onClick = { allActivity = !allActivity }, modifier = Modifier.padding(horizontal = 8.dp)) { Text(if (allActivity) t("Show less") else "Show all (${found.size})") }
         }
 
         Section(t("About")) {
@@ -292,7 +332,7 @@ fun MoreScreen(
             title = { Text(t("Name your assistant")) },
             text = {
                 Column {
-                    Text("It will answer to this name when you speak or type.", style = MaterialTheme.typography.bodyMedium)
+                    Text(t("It will answer to this name when you speak or type."), style = MaterialTheme.typography.bodyMedium)
                     Spacer(Modifier.height(12.dp))
                     OutlinedTextField(current, { renaming = it.take(20) }, singleLine = true, label = { Text(t("Name")) }, modifier = Modifier.testTag("rename-field"))
                 }
@@ -327,7 +367,7 @@ fun MoreScreen(
     )
     if (wipe) AlertDialog(
         onDismissRequest = { wipe = false },
-        title = { Text("Delete all your data?") },
+        title = { Text(t("Delete all your data?")) },
         text = { Text("This removes ${reminders.size} reminders, ${messages.size} messages and all activity records from this phone, and cancels their alerts. It can't be undone. Calendar events, alarms and timers are not touched.") },
         confirmButton = {
             TextButton(onClick = {
@@ -336,8 +376,8 @@ fun MoreScreen(
                 g.session.clear()
                 runCatching { BriefingSchedule.scheduleAll(ctx, Rules()) }
                 wipe = false
-            }) { Text("Delete everything", color = MaterialTheme.colorScheme.error) }
+            }) { Text(t("Delete everything"), color = MaterialTheme.colorScheme.error) }
         },
-        dismissButton = { TextButton(onClick = { wipe = false }) { Text("Keep my data") } },
+        dismissButton = { TextButton(onClick = { wipe = false }) { Text(t("Keep my data")) } },
     )
 }

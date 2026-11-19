@@ -81,7 +81,7 @@ fun UpcomingScreen(g: Graph, onNew: () -> Unit, modifier: Modifier = Modifier) {
     val groups = listOf("Overdue", "Today", "Tomorrow", "This week", "Later").mapNotNull { name -> active.filter { group(it) == name }.takeIf { it.isNotEmpty() }?.let { name to it } }
 
     Box(modifier.fillMaxSize()) {
-        if (all.isEmpty()) EmptyState(HIcons.Bell, t("Nothing coming up"), "Reminders you ask Hapuya to set will appear here, and Hapuya will alert you when they're due.")
+        if (all.isEmpty()) EmptyState(HIcons.Bell, t("Nothing coming up"), t("Reminders you ask Hapuya to set will appear here, and Hapuya will alert you when they're due."))
         else LazyColumn(contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 96.dp), verticalArrangement = Arrangement.spacedBy(8.dp), modifier = Modifier.fillMaxSize()) {
             if (active.isEmpty()) item { Text(t("All done. Nothing waiting."), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(vertical = 12.dp)) }
             groups.forEach { (name, list) ->
@@ -116,7 +116,7 @@ fun UpcomingScreen(g: Graph, onNew: () -> Unit, modifier: Modifier = Modifier) {
             onDismissRequest = { deleting = null },
             title = { Text(t("Delete this reminder?")) },
             text = { Text("“${r.title}” will be removed and won't alert you." + if (r.rrule.isNotBlank()) " This stops all its repeats." else "") },
-            confirmButton = { TextButton(onClick = { g.scheduler.delete(r.id); g.store.log("Reminder deleted", r.title, "", "You"); deleting = null }) { Text(t("Delete"), color = MaterialTheme.colorScheme.error) } },
+            confirmButton = { TextButton(onClick = { g.scheduler.delete(r.id); g.store.log(t("Reminder deleted"), r.title, "", "You"); deleting = null }) { Text(t("Delete"), color = MaterialTheme.colorScheme.error) } },
             dismissButton = { TextButton(onClick = { deleting = null }) { Text(t("Keep it")) } },
         )
     }
@@ -148,7 +148,7 @@ private fun ReminderRow(r: Reminder, g: Graph, overdue: Boolean, onDone: () -> U
                     .then(if (r.done) Modifier.background(MaterialTheme.colorScheme.primary) else Modifier.border(2.dp, if (overdue) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.outline, CircleShape))
                     .clickable(onClick = onDone).testTag("tick"),
                 contentAlignment = Alignment.Center,
-            ) { if (r.done) Icon(Icons.Filled.Check, "Mark not done", tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(18.dp)) }
+            ) { if (r.done) Icon(Icons.Filled.Check, t("Mark not done"), tint = MaterialTheme.colorScheme.onPrimary, modifier = Modifier.size(18.dp)) }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
                 Text(r.title, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis, textDecoration = if (r.done) TextDecoration.LineThrough else null)

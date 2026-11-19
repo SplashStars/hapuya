@@ -14,9 +14,13 @@ android {
         applicationId = "com.hapuya.android"
         minSdk = 29
         targetSdk = 36
-        versionCode = 4
-        versionName = "0.4.0"
+        versionCode = 5
+        versionName = "0.5.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
+        // Ads (PRD F12). These are Google's public test IDs: they only ever show test ads.
+        // The real AdMob IDs go here when the Play listing and AdMob account exist (not secrets).
+        manifestPlaceholders["admobAppId"] = "ca-app-pub-3940256099942544~3347511713"
+        buildConfigField("String", "ADS_NATIVE_UNIT", "\"ca-app-pub-3940256099942544/2247696110\"")
         // The on-phone AI engine (LiteRT-LM) ships for 64-bit ARM phones only.
         ndk {
             abiFilters += "arm64-v8a"
@@ -92,6 +96,9 @@ dependencies {
     implementation(libs.mlkit.genai.prompt)
 
     implementation(libs.androidx.core.ktx)
+    implementation(libs.billing.ktx)
+    implementation(libs.play.services.ads)
+    implementation(libs.ump)
     implementation(libs.androidx.activity.compose)
     implementation(platform(libs.androidx.compose.bom))
     implementation(libs.androidx.compose.ui)

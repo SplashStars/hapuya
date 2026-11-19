@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
 import android.speech.RecognizerIntent
+import androidx.lifecycle.lifecycleScope
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -85,7 +86,7 @@ class MainActivity : ComponentActivity() {
     private val export = registerForActivityResult(ActivityResultContracts.CreateDocument("application/json")) { uri ->
         uri ?: return@registerForActivityResult
         runCatching { contentResolver.openOutputStream(uri)?.use { it.write(g.store.exportJson().toByteArray()) } }
-            .onSuccess { g.store.log("Data exported", "Everything Hapuya holds, saved as a file you chose", "", "You") }
+            .onSuccess { g.store.log("Data exported", t("Everything Hapuya holds, saved as a file you chose"), "", "You") }
     }
     private val askNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { resumed++ }
     private val listen = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
@@ -107,6 +108,8 @@ class MainActivity : ComponentActivity() {
             askCalendar.launch(arrayOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR))
         }
         g.session.navigate = ::go
+        // The ad-free plan takes effect at once: drop any ad on screen.
+        lifecycleScope.launch { g.billing.adFree.collect { if (it) g.ads.stop() } }
         val voice = packageManager.resolveActivity(voiceIntent, 0) != null
         handle(intent)
         setContent {
@@ -117,7 +120,7 @@ class MainActivity : ComponentActivity() {
                         name = g.prefs.name, onName = g.prefs::chooseName,
                         notificationsOn = g.phone.notificationsOn(),
                         onAllowNotifications = ::allowNotifications,
-                        onDone = { g.prefs.setOnboarded(); replayWelcome = false },
+                        onDone = { g.prefs.setOnboarded(); replayWelcome = false; g.ads.start(this@MainActivity) },
                     )
                 } else Root(
                     g, tab, { tab = it }, voice, onMic = { runCatching { listen.launch(voiceIntent) } }, ::go,
@@ -137,6 +140,9 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         resumed++
         g.ai.refreshLocal()
+        // Ad-free plan: ask Play what the user holds (restore, lapse). Ads start after the welcome.
+        g.billing.refresh()
+        if (g.prefs.onboarded) g.ads.start(this)
     }
 
     private fun handle(intent: Intent?) {

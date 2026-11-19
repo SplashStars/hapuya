@@ -106,7 +106,7 @@ fun Onboarding(
                             Text("Give me a name and I'll answer to it: “${typed.ifBlank { "Ada" }}, remind me at 5 to call Mum.”", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Spacer(Modifier.height(20.dp))
                             OutlinedTextField(
-                                typed, { typed = it.take(20); onName(typed) }, label = { Text("Assistant's name") }, singleLine = true,
+                                typed, { typed = it.take(20); onName(typed) }, label = { Text(t("Assistant's name")) }, singleLine = true,
                                 placeholder = { Text("Hapuya") },
                                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Words), modifier = Modifier.fillMaxWidth().testTag("name"),
                             )
@@ -122,14 +122,14 @@ fun Onboarding(
                         2 -> {
                             Text(t("You stay in control"), style = MaterialTheme.typography.headlineMedium)
                             Spacer(Modifier.height(16.dp))
-                            Point(Icons.Filled.Check, t("You confirm first"), "Hapuya shows what it understood. Nothing happens until you tap Confirm.")
-                            Point(HIcons.Shield, t("Private and offline"), "It works on this phone with no account. Your reminders never leave it.")
-                            Point(HIcons.Block, t("Clear limits"), "Hapuya never moves money, buys or books anything.")
+                            Point(Icons.Filled.Check, t("You confirm first"), t("Hapuya shows what it understood. Nothing happens until you tap Confirm."))
+                            Point(HIcons.Shield, t("Private and offline"), t("It works on this phone with no account. Your reminders never leave it."))
+                            Point(HIcons.Block, t("Clear limits"), t("Hapuya never moves money, buys or books anything."))
                         }
                         else -> {
                             Text(t("Let reminders reach you"), style = MaterialTheme.typography.headlineMedium)
                             Spacer(Modifier.height(16.dp))
-                            Point(HIcons.Bell, t("Notifications"), "Hapuya alerts you at the right minute, with Done and Snooze buttons.")
+                            Point(HIcons.Bell, t("Notifications"), t("Hapuya alerts you at the right minute, with Done and Snooze buttons."))
                             Spacer(Modifier.height(8.dp))
                             if (notificationsOn) Row(verticalAlignment = Alignment.CenterVertically) {
                                 Icon(Icons.Filled.Check, null, tint = MaterialTheme.colorScheme.primary)
@@ -137,7 +137,7 @@ fun Onboarding(
                                 Text(t("Notifications are on"), style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
                             } else Button(onClick = onAllowNotifications, modifier = Modifier.testTag("allow-notifications")) { Text(t("Allow notifications")) }
                             Spacer(Modifier.height(20.dp))
-                            Point(HIcons.Sparkle, t("AI is optional"), "Hapuya understands everyday commands by itself. You can connect an AI later in the AI tab.")
+                            Point(HIcons.Sparkle, t("AI is optional"), t("Hapuya understands everyday commands by itself. You can connect an AI later in the AI tab."))
                         }
                     }
                 }

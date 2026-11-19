@@ -59,6 +59,8 @@ class Graph(
     val ai: AiHub,
     val brain: Brain,
     val prefs: Prefs,
+    val billing: com.hapuya.android.money.Billing = com.hapuya.android.money.NoBilling(),
+    val ads: com.hapuya.android.money.Ads = com.hapuya.android.money.NoAds(),
 ) {
     init { com.hapuya.android.core.I18n.apply(prefs.language) }
 
@@ -78,7 +80,12 @@ class Graph(
             val store = Store(File(app.filesDir, "hapuya.store"), box, millis)
             val ai = AiHub(app)
             val brain = if (clock != null) Brain(ai, clock) else Brain(ai)
-            return Graph(store, phone ?: AndroidPhone(app), Scheduler(app, store), ai, brain, Prefs(app))
+            val prefs = Prefs(app)
+            // Tests (a fake phone) get no Play Billing and no ad SDK.
+            if (phone != null) return Graph(store, phone, Scheduler(app, store), ai, brain, prefs)
+            val billing = com.hapuya.android.money.PlayBilling(app)
+            val ads = com.hapuya.android.money.GoogleAds(BuildConfig.ADS_NATIVE_UNIT) { billing.adFree.value }
+            return Graph(store, AndroidPhone(app), Scheduler(app, store), ai, brain, prefs, billing, ads)
         }
 
         fun replaceForTest(g: Graph?) { instance = g }

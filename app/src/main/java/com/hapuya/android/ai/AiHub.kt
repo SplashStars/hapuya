@@ -204,6 +204,7 @@ class AiHub(private val ctx: Context) : AiAsk {
         fun set(i: Int, state: StepState, detail: String = "") { steps[i] = steps[i].copy(state = state, detail = detail); onSteps(steps.toList()) }
         OwnAi.allow(ctx, "scan")
         allowed.value = true
+        setupPrefs.edit().putBoolean("off", false).apply()
 
         set(0, StepState.RUNNING)
         refreshBuiltIn()
@@ -247,8 +248,38 @@ class AiHub(private val ctx: Context) : AiAsk {
         }
     }
 
+    private val setupPrefs = ctx.getSharedPreferences("hapuya_ai_setup", Context.MODE_PRIVATE)
+    /** True after the user turned AI off themselves: automatic set-up then leaves it alone. */
+    val userTurnedOff get() = setupPrefs.getBoolean("off", false)
+
+    /**
+     * Set-up with no questions: on-phone AI only (ADR 0004), so nothing private leaves the phone.
+     * First run: finds the phone's built-in AI and any AI running on the phone, links them, and starts
+     * the offline model on Wi-Fi only. Later runs: picks up the download when Wi-Fi comes back.
+     */
+    private val settingUp = java.util.concurrent.atomic.AtomicBoolean(false)
+
+    suspend fun autoSetup() {
+        if (userTurnedOff || !settingUp.compareAndSet(false, true)) return
+        try { autoSetupOnce() } finally { settingUp.set(false) }
+    }
+
+    private suspend fun autoSetupOnce() {
+        if (!allowed.value || !setupPrefs.getBoolean("done", false)) {
+            connectAll { }
+            setupPrefs.edit().putBoolean("done", true).apply()
+            return
+        }
+        refreshBuiltIn()
+        refreshLocal()
+        val needsModel = builtIn.value != BuiltIn.READY && server.value == null &&
+            (model.value == ModelState.Missing || model.value is ModelState.Paused || model.value is ModelState.Failed)
+        if (needsModel && onWifi() && freeSpaceFor(ModelStore.SIZE - ModelStore.partFile(ctx).length())) startModelDownload()
+    }
+
     /** Takes back every permission and forgets any saved address or key. The downloaded model file stays until deleted. */
     suspend fun disconnectAll() {
+        setupPrefs.edit().putBoolean("off", true).apply()
         OwnAi.disconnect(ctx)
         unload()
         refreshLocal()

@@ -207,5 +207,6 @@ class BootReceiver : BroadcastReceiver() {
         val g = Graph.get(context)
         g.scheduler.rescheduleAll()
         BriefingSchedule.scheduleAll(context, g.store.rules.value)
+        runCatching { MeetingAlerts.schedule(context, g); FollowUps.schedule(context) }
     }
 }

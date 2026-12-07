@@ -64,6 +64,10 @@ class FakePhone : Phone {
     var replyWorks = true
     override fun reply(key: String, text: String) = replyWorks && replies.add(key to text)
     override fun hasNotificationAccess() = access
+    val performed = mutableListOf<Pair<com.hapuya.android.core.AppAction, String>>()
+    var installed = listOf(com.hapuya.android.exec.AppInfo("Spotify", "com.spotify.music"), com.hapuya.android.exec.AppInfo("WhatsApp", "com.whatsapp"))
+    override fun perform(a: com.hapuya.android.core.AppAction, target: String): String? { performed += a to target; return "Done in app" }
+    override fun findApp(name: String) = installed.firstOrNull { it.label.equals(name, true) }
 }
 
 /**

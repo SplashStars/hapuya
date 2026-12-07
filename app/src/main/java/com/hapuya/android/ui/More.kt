@@ -108,7 +108,11 @@ fun MoreScreen(
     var choosingLanguage by remember { mutableStateOf(false) }
     var battery by remember { mutableStateOf(false) }
     val now = g.brain.now()
-    fun setRules(r: Rules) { g.store.setRules(r); runCatching { BriefingSchedule.scheduleAll(ctx, r) } }
+    fun setRules(r: Rules) {
+        g.store.setRules(r)
+        runCatching { BriefingSchedule.scheduleAll(ctx, r) }
+        runCatching { com.hapuya.android.exec.MeetingAlerts.schedule(ctx, g); com.hapuya.android.exec.FollowUps.schedule(ctx) }
+    }
 
     Column(modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Section(t("Your assistant")) {
@@ -199,6 +203,35 @@ fun MoreScreen(
                         })
                     },
                 )
+            }
+        }
+
+        Section(t("Proactive help")) {
+            val lead = rules.meetingAlert
+            SettingRow(
+                HIcons.Event, t("Meeting alerts"),
+                if (lead >= 0) t("%s min before each meeting · tap to change").replace("%s", "$lead") else t("Off"),
+                tag = "meeting-alerts",
+                onClick = if (lead >= 0) ({ setRules(rules.copy(meetingAlert = when (lead) { 5 -> 10; 10 -> 15; 15 -> 30; else -> 5 })) }) else null,
+                trailing = { Switch(checked = lead >= 0, onCheckedChange = { on -> setRules(rules.copy(meetingAlert = if (on) 10 else -1)) }, modifier = Modifier.testTag("meeting-switch")) },
+            )
+            Line()
+            SettingRow(
+                HIcons.Send, t("Follow-up nudges"),
+                if (rules.followUps) t("A reminder when a chat waits over 2 hours, 8 am to 9 pm") else t("Off"),
+                trailing = { Switch(checked = rules.followUps, onCheckedChange = { on -> setRules(rules.copy(followUps = on)) }, modifier = Modifier.testTag("followup-switch")) },
+            )
+            val people = rules.people.entries.sortedBy { it.key }
+            if (people.isNotEmpty()) {
+                Line()
+                SettingRow(HIcons.Call, t("People I know"), t("Chosen by you from your contacts. Forget anyone at any time."))
+                people.forEach { (k, v) ->
+                    SettingRow(
+                        if (k.startsWith("email:")) HIcons.Mail else HIcons.Call,
+                        k.removePrefix("email:").replaceFirstChar { it.uppercase() }, v.replace('|', ' ').trim(),
+                        trailing = { TextButton(onClick = { setRules(rules.copy(people = rules.people - k)) }) { Text(t("Forget")) } },
+                    )
+                }
             }
         }
 

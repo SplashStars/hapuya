@@ -12,6 +12,10 @@
     <!-- Alarms and timers are handed to the phone's Clock app. -->
     <uses-permission android:name="com.android.alarm.permission.SET_ALARM" />
     <!-- Calendar events: asked the first time the user adds or lists events. -->
+    <!-- Places a call the user confirmed ("Call Mum"). Without it, the dialler opens with the number. -->
+    <uses-permission android:name="android.permission.CALL_PHONE" />
+    <uses-feature android:name="android.hardware.telephony" android:required="false" />
+    <uses-feature android:name="android.hardware.camera.flash" android:required="false" />
     <uses-permission android:name="android.permission.READ_CALENDAR" />
     <uses-permission android:name="android.permission.WRITE_CALENDAR" />
     <!-- Optional AI: the one-off model download, and the user's own AI once they allow it. -->
@@ -33,6 +37,15 @@
         <package android:name="com.microsoft.copilot" />
         <package android:name="ai.perplexity.app.android" />
         <package android:name="com.deepseek.chat" />
+        <!-- Apps Hapuya opens for the user ("Open Spotify", "WhatsApp Tobi…"): launcher apps only, not every package. -->
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+        <package android:name="com.whatsapp" />
+        <package android:name="com.whatsapp.w4b" />
+        <package android:name="org.telegram.messenger" />
+        <package android:name="com.google.android.apps.maps" />
         <intent>
             <action android:name="android.speech.action.RECOGNIZE_SPEECH" />
         </intent>
@@ -117,6 +130,9 @@
 
         <!-- PRD F6: morning and evening briefing. -->
         <receiver android:name=".exec.BriefingReceiver" android:exported="false" />
+        <receiver android:name=".exec.MeetingReceiver" android:exported="false" />
+        <receiver android:name=".exec.FollowUpReceiver" android:exported="false" />
+        <receiver android:name=".exec.FollowUpReplyReceiver" android:exported="false" />
 
         <service
             android:name=".ai.ModelDownloadService"

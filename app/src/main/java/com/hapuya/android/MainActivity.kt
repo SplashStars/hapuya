@@ -88,6 +88,24 @@ class MainActivity : ComponentActivity() {
         runCatching { contentResolver.openOutputStream(uri)?.use { it.write(g.store.exportJson().toByteArray()) } }
             .onSuccess { g.store.log("Data exported", t("Everything Hapuya holds, saved as a file you chose"), "", "You") }
     }
+    private var pickResult: ((Pair<String, String>?) -> Unit)? = null
+    private var pickEmail = false
+    /** The Contact Picker: Android grants access to the one contact chosen, so no contacts permission is needed. */
+    private val pickContact = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
+        val cb = pickResult; pickResult = null
+        val uri = r.data?.data
+        val got = uri?.let {
+            runCatching {
+                val col = if (pickEmail) android.provider.ContactsContract.CommonDataKinds.Email.ADDRESS else android.provider.ContactsContract.CommonDataKinds.Phone.NUMBER
+                contentResolver.query(it, arrayOf(android.provider.ContactsContract.Contacts.DISPLAY_NAME, col), null, null, null)?.use { c ->
+                    if (c.moveToFirst()) (c.getString(0).orEmpty() to c.getString(1).orEmpty()) else null
+                }
+            }.getOrNull()
+        }
+        cb?.invoke(got)
+    }
+    private var permResult: ((Boolean) -> Unit)? = null
+    private val askOne = registerForActivityResult(ActivityResultContracts.RequestPermission()) { ok -> permResult?.invoke(ok); permResult = null; resumed++ }
     private val askNotifications = registerForActivityResult(ActivityResultContracts.RequestPermission()) { resumed++ }
     private val listen = registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { r ->
         r.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.takeIf { it.isNotBlank() }?.let { tab = "home"; g.session.submit(it) }
@@ -108,6 +126,12 @@ class MainActivity : ComponentActivity() {
             askCalendar.launch(arrayOf(Manifest.permission.READ_CALENDAR, Manifest.permission.WRITE_CALENDAR))
         }
         g.session.navigate = ::go
+        g.session.pickContact = { email, cb ->
+            pickResult = cb; pickEmail = email
+            val type = if (email) android.provider.ContactsContract.CommonDataKinds.Email.CONTENT_TYPE else android.provider.ContactsContract.CommonDataKinds.Phone.CONTENT_TYPE
+            runCatching { pickContact.launch(Intent(Intent.ACTION_PICK).setType(type)) }.onFailure { pickResult = null; cb(null) }
+        }
+        g.session.requestPermission = { perm, cb -> permResult = cb; runCatching { askOne.launch(perm) }.onFailure { permResult = null; cb(false) } }
         // The ad-free plan takes effect at once: drop any ad on screen.
         lifecycleScope.launch { g.billing.adFree.collect { if (it) g.ads.stop() } }
         val voice = packageManager.resolveActivity(voiceIntent, 0) != null
@@ -143,6 +167,16 @@ class MainActivity : ComponentActivity() {
         // Ad-free plan: ask Play what the user holds (restore, lapse). Ads start after the welcome.
         g.billing.refresh()
         if (g.prefs.onboarded) g.ads.start(this)
+        // AI sets itself up (on-phone only), then checks how well it understands before it's trusted.
+        if (g.prefs.onboarded) lifecycleScope.launch {
+            runCatching {
+                g.ai.autoSetup()
+                val name = g.ai.available()
+                if (name != null && g.ai.quality.value[name] == null) g.ai.saveQuality(name, g.brain.qualityCheck().label)
+            }
+        }
+        // Proactive help: the next meeting's heads-up and the hourly follow-up check.
+        runCatching { com.hapuya.android.exec.MeetingAlerts.schedule(this, g); com.hapuya.android.exec.FollowUps.schedule(this) }
     }
 
     private fun handle(intent: Intent?) {

@@ -4,7 +4,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
+import com.hapuya.android.core.Actions
+import com.hapuya.android.core.AppAction
 import com.hapuya.android.core.Fmt
+import com.hapuya.android.core.Via
 import com.hapuya.android.core.Kind
 import com.hapuya.android.core.ListOf
 import com.hapuya.android.core.Option
@@ -86,7 +89,13 @@ class Session(private val g: Graph, private val scope: CoroutineScope) {
     var requestCalendar: ((onResult: (Boolean) -> Unit) -> Unit)? = null
     /** Set by the screen: carries out a [NoteAction] or [Open] that needs the Activity. */
     var navigate: ((Any) -> Unit)? = null
+    /** Set by the screen: opens the Contact Picker (phone numbers, or email addresses) and returns name and value. */
+    var pickContact: ((email: Boolean, onResult: (Pair<String, String>?) -> Unit) -> Unit)? = null
+    /** Set by the screen: asks for one runtime permission, then calls back. */
+    var requestPermission: ((permission: String, onResult: (Boolean) -> Unit) -> Unit)? = null
 
+    /** Hapuya asks for the call permission once; after that a "no" means the dialler opens instead. */
+    private var askedCall = false
     private var seq = 0L
     private fun nextId() = ++seq
     private fun today(): LocalDate = g.brain.now().toLocalDate()
@@ -120,7 +129,7 @@ class Session(private val g: Graph, private val scope: CoroutineScope) {
             feed += Note(nextId(), Tone.INFO, "I'm here", "What can I do for you? For example “Remind me tomorrow at 9 to call Mum”.")
             return
         }
-        if (q == null && replyCommand(said)) return
+        if (q == null && (replyCommand(said) || actionCommand(said))) return
         if (q != null) {
             replace(q.id, q.copy(answered = said))
             run(g.brain.combine(q.ask, said))
@@ -234,6 +243,13 @@ class Session(private val g: Graph, private val scope: CoroutineScope) {
         when (p.kind) {
             Kind.REMINDER -> finish(remind(p))
             Kind.REPLY -> finish(sendReply(p))
+            Kind.CALL -> {
+                val perm = android.Manifest.permission.CALL_PHONE
+                val ask = requestPermission
+                if (!g.phone.canCall() && ask != null && !askedCall) { askedCall = true; ask(perm) { finish(inOtherApp(p)) } }
+                else finish(inOtherApp(p))
+            }
+            Kind.MESSAGE, Kind.EMAIL, Kind.OPEN -> finish(inOtherApp(p))
             Kind.TIMER -> finish(timer(p))
             Kind.ALARM -> finish(alarm(p))
             Kind.EVENT -> {
@@ -252,22 +268,155 @@ class Session(private val g: Graph, private val scope: CoroutineScope) {
         val body = m.groupValues[2].trim().trim('"', '“', '”')
         if (who.isEmpty() || body.isEmpty()) return false
         val how = How("On-phone rules", 0)
+        val strict = Regex("^\\s*(?:please\\s+)?(?:reply|answer)\\b", RegexOption.IGNORE_CASE).containsMatchIn(said)
         if (!g.phone.hasNotificationAccess()) {
+            if (!strict) return false
             feed += Note(nextId(), Tone.INFO, "I need notification access to reply", "Turn on notification access and Hapuya can answer chats through their own reply button.", listOf(NoteAction.NOTIFICATION_ACCESS), how = how)
             return true
         }
         val chats = g.store.messages.value.filter { it.conversation.contains(who, ignoreCase = true) }
         val chat = chats.firstOrNull { it.canReply } ?: chats.firstOrNull()
         if (chat == null) {
+            if (!strict) return false
             feed += Note(nextId(), Tone.INFO, "I can't find a chat with $who", "Hapuya can reply to chats that sent you a notification recently. Open the Inbox to see them.", listOf(NoteAction.OPEN_INBOX), how = how)
             return true
         }
+        replyPlan(chat, body, said, how)
+        return true
+    }
+
+    private fun replyPlan(chat: com.hapuya.android.data.Message, body: String, said: String, how: How) {
         val plan = Plan(Kind.REPLY, body.replaceFirstChar { it.uppercase() }, command = said, to = chat.conversation, app = chat.app, pkg = chat.pkg, key = chat.key)
         val card = PlanCard(nextId(), plan, how)
         feed += card
         // PRD F8: send without the Confirm tap only where the user turned on auto-send for this contact.
         if ("${chat.pkg}|${chat.conversation}" in g.store.rules.value.autoSend) confirm(card.id)
+    }
+
+    // --- other apps: calls, messages, email, maps, music, settings ---
+
+    private fun known(): List<String> = g.store.rules.value.people.flatMap { (k, v) -> listOf(k, v.substringBefore('|')) } +
+        g.store.messages.value.map { it.conversation }
+
+    /** "Call Mum", "WhatsApp Tobi I'm on my way", "Navigate to the airport"… True if handled. */
+    private fun actionCommand(said: String): Boolean {
+        val a = runCatching { Actions.parse(said, known()) }.getOrNull() ?: return false
+        val how = How("On-phone rules", 0)
+        when (a) {
+            is AppAction.Call -> withContact(a.who, email = false, how) { name, number ->
+                feed += PlanCard(nextId(), Plan(Kind.CALL, name, command = said, to = name, target = number, action = a), how)
+            }
+            is AppAction.Message -> {
+                // A chat that wrote recently can be answered right here, through its own reply button.
+                val chat = if (a.body.isNotEmpty() && g.phone.hasNotificationAccess()) chatFor(a.who, a.via) else null
+                if (chat != null) { replyPlan(chat, a.body, said, how); return true }
+                val via = if (a.via == Via.ANY) Via.SMS else a.via
+                val app = if (via == Via.SMS) "Messages" else via.label
+                if (via == Via.TELEGRAM) {
+                    feed += PlanCard(nextId(), Plan(Kind.MESSAGE, a.body, command = said, to = a.who, app = app, action = a.copy(via = via)), how)
+                } else withContact(a.who, email = false, how) { name, number ->
+                    feed += PlanCard(nextId(), Plan(Kind.MESSAGE, a.body, command = said, to = name, app = app, target = number, action = a.copy(via = via)), how)
+                }
+            }
+            is AppAction.Email -> withContact(a.who, email = true, how) { name, address ->
+                val title = a.subject.ifBlank { a.body }.ifBlank { "Email to $name" }
+                feed += PlanCard(nextId(), Plan(Kind.EMAIL, title, command = said, to = name, app = "Email", target = address, action = a), how)
+            }
+            is AppAction.OpenApp -> {
+                val app = g.phone.findApp(a.name)
+                if (app == null) {
+                    feed += Note(nextId(), Tone.INFO, com.hapuya.android.core.t("I can't find %s").replace("%s", a.name), com.hapuya.android.core.t("No app called “%s” is installed. Check the name, or install it from Google Play.").replace("%s", a.name), how = how)
+                    return true
+                }
+                doNow(Plan(Kind.OPEN, app.label, command = said, app = app.label, pkg = app.pkg, action = a), how)
+            }
+            else -> doNow(Plan(Kind.OPEN, label(a), command = said, action = a), how)
+        }
         return true
+    }
+
+    /** Opening an app, a map or a search changes nothing, so it happens at once; the card is the receipt. */
+    private fun doNow(p: Plan, how: How) {
+        val card = PlanCard(nextId(), p, how)
+        feed += card
+        confirm(card.id)
+    }
+
+    private fun label(a: AppAction): String = when (a) {
+        is AppAction.Navigate -> if (a.nearby) "${a.place.replaceFirstChar { it.uppercase() }} near you" else a.place.replaceFirstChar { it.uppercase() }
+        is AppAction.Search -> a.query
+        is AppAction.Play -> a.query.replaceFirstChar { it.uppercase() } + if (a.app.isNotEmpty()) " · ${a.app}" else ""
+        is AppAction.Torch -> if (a.on) "Torch on" else "Torch off"
+        is AppAction.Camera -> if (a.video) "Video camera" else if (a.selfie) "Selfie camera" else "Camera"
+        is AppAction.OpenSetting -> "${a.setting.label} settings"
+        is AppAction.Volume -> if (a.change > 0) "Volume up" else "Volume down"
+        else -> ""
+    }
+
+    private fun chatFor(who: String, via: Via): com.hapuya.android.data.Message? {
+        val pkgs = when (via) {
+            Via.WHATSAPP -> listOf("com.whatsapp", "com.whatsapp.w4b")
+            Via.TELEGRAM -> listOf("org.telegram.messenger")
+            Via.SMS -> listOf("com.google.android.apps.messaging", "com.samsung.android.messaging", "com.android.mms")
+            else -> null
+        }
+        val alias = g.store.rules.value.people[who.lowercase()]?.substringBefore('|')
+        val chats = g.store.messages.value.filter { m ->
+            m.canReply && (pkgs == null || m.pkg in pkgs) &&
+                (m.conversation.equals(who, true) || (alias != null && m.conversation.equals(alias, true)) || m.conversation.startsWith("$who ", true))
+        }
+        return chats.maxByOrNull { it.time }
+    }
+
+    /**
+     * Finds the number (or email address) for who the user named: typed in the command, remembered
+     * from an earlier pick, or chosen now with the Contact Picker (no contacts permission needed).
+     */
+    private fun withContact(who: String, email: Boolean, how: How, then: (name: String, value: String) -> Unit) {
+        (if (email) Actions.emailAddress(who) else Actions.number(who))?.let { return then(who, it) }
+        val saved = g.store.rules.value.people[(if (email) "email:" else "") + who.lowercase()]
+        if (saved != null) return then(saved.substringBefore('|').ifBlank { who }, saved.substringAfter('|'))
+        val pick = pickContact
+        if (pick == null) {
+            feed += Note(nextId(), Tone.INFO, com.hapuya.android.core.t("Who is %s?").replace("%s", who), com.hapuya.android.core.t("Pick them from your contacts. I'll remember them for next time."), how = how)
+            return
+        }
+        val askId = nextId()
+        feed += Note(askId, Tone.INFO, com.hapuya.android.core.t("Who is %s?").replace("%s", who), "Pick them from your contacts. I'll remember them for next time.", how = how)
+        pick(email) { r ->
+            feed.removeAll { it.id == askId }
+            if (r == null || r.second.isBlank()) {
+                feed += Note(nextId(), Tone.INFO, "No contact chosen", "Nothing was done. Say it again when you're ready.", how = how)
+                return@pick
+            }
+            val key = (if (email) "email:" else "") + who.lowercase()
+            g.store.setRules(g.store.rules.value.let { it.copy(people = it.people + (key to "${r.first}|${r.second}")) })
+            then(if (r.first.equals(who, true)) who else "$who (${r.first})", r.second)
+        }
+    }
+
+    /** Forget what the user calls someone. */
+    fun forget(key: String) = g.store.setRules(g.store.rules.value.let { it.copy(people = it.people - key) })
+
+    fun canCallDirectly() = g.phone.canCall()
+
+    private fun inOtherApp(p: Plan): Done? {
+        // The card's text may have been edited: send what the user last saw.
+        val a = when (val x = p.action) {
+            is AppAction.Message -> x.copy(body = p.title)
+            is AppAction.Email -> if (x.subject.isNotBlank() || x.body.isBlank()) x.copy(subject = p.title) else x.copy(body = p.title)
+            null -> return null
+            else -> x
+        }
+        val did = runCatching { g.phone.perform(a, p.target) }.getOrNull() ?: return null
+        return when (p.kind) {
+            Kind.CALL -> Done(did, "${p.to} · ${p.target}", warning = if (did == "Ready to call") "Tap the call button to ring. Allow Hapuya to make calls and it dials straight away." else "")
+            Kind.MESSAGE, Kind.EMAIL -> Done(
+                did, "To ${p.to}" + (if (p.title.isNotBlank()) ": “${p.title}”" else ""),
+                warning = com.hapuya.android.core.t("Check it and tap Send in %s. Hapuya never sends from another app by itself.").replace("%s", com.hapuya.android.core.t(p.app)), needsYou = true,
+            )
+            else -> Done(did, p.title)
+        }
     }
 
     private fun sendReply(p: Plan): Done? {

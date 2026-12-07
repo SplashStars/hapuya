@@ -70,6 +70,12 @@ data class Rules(
     /** Daily briefing times, minutes after midnight; -1 = off. */
     val morning: Int = 7 * 60 + 30,
     val evening: Int = 18 * 60 + 30,
+    /** What the user calls people -> "Name|number or email", chosen once with the Contact Picker. */
+    val people: Map<String, String> = emptyMap(),
+    /** Minutes before a meeting to alert; -1 = off. */
+    val meetingAlert: Int = 10,
+    /** Nudge about chats still waiting for a reply. */
+    val followUps: Boolean = true,
 )
 
 /** Encrypts the store's bytes. The phone's Keystore in the app; a pass-through in tests. */
@@ -217,7 +223,11 @@ class Store(private val file: File, private val box: Box, private val clock: () 
             }
             root.optJSONObject("rules")?.let { j ->
                 fun set(k: String) = j.optJSONArray(k)?.let { a -> (0 until a.length()).map { a.getString(it) }.toSet() }.orEmpty()
-                _rules.value = Rules(set("excludedApps"), set("noDraftApps"), set("autoSend"), j.optInt("morning", Rules().morning), j.optInt("evening", Rules().evening))
+                val people = j.optJSONObject("people")?.let { o -> o.keys().asSequence().associateWith { o.getString(it) } }.orEmpty()
+                _rules.value = Rules(
+                    set("excludedApps"), set("noDraftApps"), set("autoSend"), j.optInt("morning", Rules().morning), j.optInt("evening", Rules().evening),
+                    people, j.optInt("meetingAlert", Rules().meetingAlert), j.optBoolean("followUps", true),
+                )
             }
             lastId = (_messages.value.map { it.id } + _reminders.value.map { it.id } + _receipts.value.map { it.id }).maxOrNull() ?: 0
         } catch (e: Exception) {
@@ -244,6 +254,7 @@ class Store(private val file: File, private val box: Box, private val clock: () 
             .put("rules", _rules.value.let { r ->
                 JSONObject().put("excludedApps", JSONArray(r.excludedApps.toList())).put("noDraftApps", JSONArray(r.noDraftApps.toList()))
                     .put("autoSend", JSONArray(r.autoSend.toList())).put("morning", r.morning).put("evening", r.evening)
+                    .put("people", JSONObject(r.people)).put("meetingAlert", r.meetingAlert).put("followUps", r.followUps)
             })
         val tmp = File(file.parentFile, file.name + ".tmp")
         file.parentFile?.mkdirs()

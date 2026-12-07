@@ -15,7 +15,8 @@ import java.util.Locale
 /** How well a connected AI understood the quality check (PRD F13). */
 enum class Quality(val label: String) { FULL("Full"), BASIC("Basic"), NOT_USABLE("Not usable") }
 
-enum class Kind { REMINDER, EVENT, ALARM, TIMER, REPLY }
+/** REPLY sends through a chat's own reply button; CALL, MESSAGE, EMAIL and OPEN act in other apps. */
+enum class Kind { REMINDER, EVENT, ALARM, TIMER, REPLY, CALL, MESSAGE, EMAIL, OPEN }
 
 /** What Hapuya is about to do, shown to the user before anything happens. */
 data class Plan(
@@ -35,6 +36,10 @@ data class Plan(
     val app: String = "",
     val pkg: String = "",
     val key: String = "",
+    /** Calls and messages: the phone number or email address. */
+    val target: String = "",
+    /** CALL, MESSAGE, EMAIL and OPEN: what to do in the other app. */
+    val action: AppAction? = null,
 )
 
 /** A quick answer to a question: either a rewritten command, or "open the pickers". */
@@ -195,7 +200,7 @@ class Brain(private val ai: AiAsk?, private val clock: () -> LocalDateTime = { L
         }
     }
 
-    private fun defaultTitle(k: Kind) = when (k) { Kind.ALARM -> "Alarm"; Kind.TIMER -> "Timer"; Kind.EVENT -> "Event"; Kind.REMINDER -> "Reminder"; Kind.REPLY -> "" }
+    private fun defaultTitle(k: Kind) = when (k) { Kind.ALARM -> "Alarm"; Kind.TIMER -> "Timer"; Kind.EVENT -> "Event"; Kind.REMINDER -> "Reminder"; else -> "" }
 
     private fun ask(what: String, cmd: String, draft: Plan): Reply.Ask {
         val today = now().toLocalDate()

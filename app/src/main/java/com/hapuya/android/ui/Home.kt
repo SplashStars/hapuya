@@ -65,6 +65,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
@@ -99,30 +100,35 @@ import com.hapuya.android.exec.toLocal
 import java.time.LocalDateTime
 import java.time.LocalTime
 
-private data class Example(val icon: ImageVector, val text: String)
 
-private val EXAMPLES = listOf(
-    Example(HIcons.Bell, "Remind me tomorrow at 9 to call Mum"),
-    Example(HIcons.Event, "Add lunch with Tobi on Friday at 1pm"),
-    Example(HIcons.Repeat, "Remind me every Monday at 8am to plan the week"),
-    Example(HIcons.Alarm, "Set an alarm for 6:30am"),
-    Example(HIcons.Timer, "Set a timer for 12 minutes"),
-    Example(HIcons.Clock, "What's on my calendar tomorrow?"),
-)
-
-fun kindIcon(k: Kind) = when (k) { Kind.REMINDER -> HIcons.Bell; Kind.EVENT -> HIcons.Event; Kind.ALARM -> HIcons.Alarm; Kind.TIMER -> HIcons.Timer; Kind.REPLY -> HIcons.Chat }
-fun kindName(k: Kind) = when (k) { Kind.REMINDER -> t("Reminder"); Kind.EVENT -> t("Calendar event"); Kind.ALARM -> t("Alarm"); Kind.TIMER -> t("Timer"); Kind.REPLY -> t("Reply") }
+fun kindIcon(k: Kind) = when (k) {
+    Kind.REMINDER -> HIcons.Bell; Kind.EVENT -> HIcons.Event; Kind.ALARM -> HIcons.Alarm; Kind.TIMER -> HIcons.Timer; Kind.REPLY -> HIcons.Chat
+    Kind.CALL -> HIcons.Call; Kind.MESSAGE -> HIcons.Chat; Kind.EMAIL -> HIcons.Mail; Kind.OPEN -> HIcons.Launch
+}
+fun kindName(k: Kind) = when (k) {
+    Kind.REMINDER -> t("Reminder"); Kind.EVENT -> t("Calendar event"); Kind.ALARM -> t("Alarm"); Kind.TIMER -> t("Timer"); Kind.REPLY -> t("Reply")
+    Kind.CALL -> t("Call"); Kind.MESSAGE -> t("Message"); Kind.EMAIL -> t("Email"); Kind.OPEN -> t("Open")
+}
+fun planIcon(p: Plan) = when (p.action) {
+    is com.hapuya.android.core.AppAction.Navigate -> HIcons.Place
+    is com.hapuya.android.core.AppAction.Search -> HIcons.Sparkle
+    else -> kindIcon(p.kind)
+}
 
 @Composable
 fun HomeScreen(g: Graph, voice: Boolean, onMic: () -> Unit, onOpen: (Any) -> Unit, modifier: Modifier = Modifier) {
     val s = g.session
     val listState = rememberLazyListState()
     var text by rememberSaveable { mutableStateOf("") }
+    val focus = remember { androidx.compose.ui.focus.FocusRequester() }
     LaunchedEffect(s.feed.size, s.feed.lastOrNull()) { if (s.feed.isNotEmpty()) listState.animateScrollToItem(s.feed.size - 1) }
 
     Column(modifier.fillMaxSize()) {
         Box(Modifier.weight(1f).fillMaxWidth()) {
-            if (s.feed.isEmpty()) Welcome(g, onSend = { s.submit(it) }, onOpen = onOpen)
+            if (s.feed.isEmpty()) AssistantHome(
+                g, voice, onMic, onSend = { s.submit(it) },
+                onPrefill = { text = it; runCatching { focus.requestFocus() } }, onOpen = onOpen,
+            )
             else LazyColumn(
                 state = listState,
                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
@@ -155,97 +161,20 @@ fun HomeScreen(g: Graph, voice: Boolean, onMic: () -> Unit, onOpen: (Any) -> Uni
             busy = s.busy, voice = voice, onMic = onMic,
             hint = if ((s.feed.lastOrNull() as? Question)?.answered == null && s.feed.lastOrNull() is Question) t("Type your answer…") else t("Ask %s to…").replace("%s", g.prefs.name),
             onSend = { s.submit(text); text = "" },
+            focus = focus,
         )
-    }
-}
-
-@Composable
-private fun Welcome(g: Graph, onSend: (String) -> Unit, onOpen: (Any) -> Unit) {
-    val now = g.brain.now()
-    val reminders by g.store.reminders.collectAsState()
-    val nowMs = now.atZone(java.time.ZoneId.systemDefault()).toInstant().toEpochMilli()
-    val next = reminders.filter { !it.done && it.at >= nowMs - 60_000 }.minByOrNull { it.at }
-    val messages by g.store.messages.collectAsState()
-    val brief = remember(reminders, messages, now.hour) { com.hapuya.android.exec.Brief.build(g, now) }
-    var batteryDialog by remember { mutableStateOf(false) }
-    val ctx = androidx.compose.ui.platform.LocalContext.current
-    if (batteryDialog) BatteryDialog(
-        onOpen = { com.hapuya.android.exec.Battery.open(ctx); g.prefs.setBatteryTipDone(); batteryDialog = false },
-        onDismiss = { g.prefs.setBatteryTipDone(); batteryDialog = false },
-    )
-    LazyColumn(contentPadding = PaddingValues(start = 20.dp, end = 20.dp, top = 20.dp, bottom = 32.dp), verticalArrangement = Arrangement.spacedBy(12.dp), modifier = Modifier.fillMaxSize()) {
-        item {
-            Column(Modifier.padding(top = 8.dp, bottom = 4.dp)) {
-                Text(
-                    when (now.hour) { in 5..11 -> t("Good morning"); in 12..16 -> t("Good afternoon"); in 17..21 -> t("Good evening"); else -> t("Hello") },
-                    style = MaterialTheme.typography.displaySmall,
-                )
-                Text(if (g.prefs.name == "Hapuya") t("What can I take off your hands?") else t("It's %s. What can I take off your hands?").replace("%s", g.prefs.name), style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
-        if (!g.phone.notificationsOn()) item {
-            Banner(HIcons.Bell, t("Notifications are off"), t("Reminders can't alert you until you turn them on."), t("Turn on")) { onOpen(com.hapuya.android.NoteAction.NOTIFICATION_SETTINGS) }
-        }
-        // PRD F2: on phones that stop background apps, offer the battery steps once there is a reminder to protect.
-        else if (reminders.any { !it.done } && !g.prefs.batteryTipDone && !g.phone.batteryOk()) item {
-            Banner(HIcons.Bolt, t("Keep reminders on time"), t("This phone may stop Hapuya in the background. It takes a minute to fix."), t("Show me")) { batteryDialog = true }
-        }
-        if (next != null && brief.empty) item {
-            Card(
-                onClick = { onOpen(Open.Upcoming) },
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.primaryContainer),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Row(Modifier.padding(16.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text(t("NEXT UP"), style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onPrimaryContainer.copy(alpha = 0.7f))
-                        Text(next.title, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onPrimaryContainer, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(
-                            listOf(Fmt.dateTime(next.at.toLocal(), now.toLocalDate()), Fmt.away(next.at.toLocal(), now)).filter(String::isNotBlank).joinToString(" · "),
-                            style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onPrimaryContainer,
-                        )
-                    }
-                    Icon(HIcons.Bell, null, tint = MaterialTheme.colorScheme.onPrimaryContainer)
-                }
-            }
-        }
-        if (!brief.empty) {
-            item(key = "today") { TodayCard(brief, now, onOpen) }
-            item(key = "ad") { AdSlot(g) }
-        }
-        item { Text(t("Try one of these"), style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(top = 8.dp)) }
-        items(EXAMPLES, key = { it.text }) { e ->
-            Card(
-                onClick = { onSend(e.text) },
-                colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow),
-                modifier = Modifier.fillMaxWidth(),
-            ) {
-                Row(Modifier.padding(horizontal = 16.dp, vertical = 14.dp), verticalAlignment = Alignment.CenterVertically) {
-                    IconBadge(e.icon)
-                    Spacer(Modifier.width(14.dp))
-                    Text("“${e.text}”", style = MaterialTheme.typography.bodyLarge)
-                }
-            }
-        }
-        item {
-            Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(HIcons.Shield, null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(8.dp))
-                Text(t("Works offline. Nothing happens until you confirm."), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
     }
 }
 
 /** PRD F6: the day at a glance, at the top of Home. */
 @Composable
-private fun TodayCard(b: com.hapuya.android.exec.Brief, now: LocalDateTime, onOpen: (Any) -> Unit) {
+internal fun TodayCardPublic(b: com.hapuya.android.exec.Brief, now: LocalDateTime, onOpen: (Any) -> Unit, summary: Boolean = true) {
     Card(colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surfaceContainerLow), modifier = Modifier.fillMaxWidth().testTag("today")) {
         Column(Modifier.padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("${t("Today").uppercase(com.hapuya.android.core.I18n.locale)} · ${Fmt.longDay(b.day).uppercase(com.hapuya.android.core.I18n.locale)}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.primary, modifier = Modifier.weight(1f))
             }
-            Text(b.summary(now), style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 6.dp))
+            if (summary) Text(b.summary(now), style = MaterialTheme.typography.titleMedium, modifier = Modifier.padding(top = 6.dp))
             // Events and reminders in one timeline, in time order.
             val timeline = b.events.map { e -> Triple(if (e.allDay) e.begin.toLocalDate().atStartOfDay() else e.begin, HIcons.Event, e.title to (if (e.allDay) t("all day") else Fmt.time(e.begin.toLocalTime()))) } +
                 b.dueToday.map { r -> Triple(r.at.toLocal(), HIcons.Bell, r.title to Fmt.time(r.at.toLocal().toLocalTime())) }
@@ -286,7 +215,7 @@ fun Banner(icon: ImageVector, title: String, detail: String, action: String, onA
 }
 
 @Composable
-private fun InputBar(text: String, onText: (String) -> Unit, busy: Boolean, voice: Boolean, onMic: () -> Unit, hint: String, onSend: () -> Unit) {
+private fun InputBar(text: String, onText: (String) -> Unit, busy: Boolean, voice: Boolean, onMic: () -> Unit, hint: String, onSend: () -> Unit, focus: androidx.compose.ui.focus.FocusRequester) {
     Surface(color = MaterialTheme.colorScheme.surfaceContainer, tonalElevation = 2.dp) {
         Row(Modifier.fillMaxWidth().padding(start = 12.dp, end = 12.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.Bottom) {
             TextField(
@@ -300,7 +229,7 @@ private fun InputBar(text: String, onText: (String) -> Unit, busy: Boolean, voic
                 ),
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Send),
                 keyboardActions = KeyboardActions(onSend = { if (text.isNotBlank() && !busy) onSend() }),
-                modifier = Modifier.weight(1f).testTag("input"),
+                modifier = Modifier.weight(1f).focusRequester(focus).testTag("input"),
             )
             Spacer(Modifier.width(8.dp))
             val showMic = text.isBlank() && voice
@@ -373,7 +302,7 @@ private fun PlanView(c: PlanCard, s: Session, now: LocalDateTime, onOpen: (Any) 
                 needsYou -> IconBadge(Icons.Filled.Warning, MaterialTheme.colorScheme.onTertiary, MaterialTheme.colorScheme.tertiary)
                 done -> IconBadge(Icons.Filled.Check, MaterialTheme.colorScheme.onPrimary, MaterialTheme.colorScheme.primary)
                 c.status == Status.FAILED -> IconBadge(Icons.Filled.Warning, MaterialTheme.colorScheme.error, MaterialTheme.colorScheme.error.copy(alpha = 0.12f))
-                else -> IconBadge(kindIcon(p.kind))
+                else -> IconBadge(planIcon(p))
             }
             Spacer(Modifier.width(12.dp))
             Column(Modifier.weight(1f)) {
@@ -398,6 +327,11 @@ private fun PlanView(c: PlanCard, s: Session, now: LocalDateTime, onOpen: (Any) 
         if (p.rrule.isNotBlank()) DetailLine(HIcons.Repeat, Fmt.repeats(p.rrule))
         if (p.kind == Kind.TIMER && p.minutes != null) DetailLine(HIcons.Timer, Fmt.length(p.minutes))
         if (p.kind == Kind.REPLY) DetailLine(HIcons.Chat, "To ${p.to}", p.app)
+        if (p.kind == Kind.MESSAGE || p.kind == Kind.EMAIL) {
+            DetailLine(if (p.kind == Kind.EMAIL) HIcons.Mail else HIcons.Chat, t("To %s").replace("%s", p.to), p.app)
+            if (p.target.isNotBlank()) DetailLine(if (p.kind == Kind.EMAIL) HIcons.Link else HIcons.Call, p.target)
+        }
+        if (p.kind == Kind.CALL) DetailLine(HIcons.Call, p.target, if (c.status == Status.PENDING && !s.canCallDirectly()) t("opens your dialler") else "")
         if (p.kind == Kind.EVENT && p.at != null) DetailLine(HIcons.Timer, Fmt.length(p.minutes ?: 60.0))
 
         when (c.status) {

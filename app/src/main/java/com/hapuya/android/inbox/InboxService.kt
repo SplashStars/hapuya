@@ -20,6 +20,9 @@ import java.util.concurrent.ConcurrentHashMap
  */
 class InboxService : NotificationListenerService() {
 
+    override fun onCreate() { super.onCreate(); instance = this }
+    override fun onDestroy() { if (instance === this) instance = null; super.onDestroy() }
+
     override fun onListenerConnected() {
         connected = true
         runCatching { activeNotifications?.forEach(::take) }
@@ -85,6 +88,11 @@ class InboxService : NotificationListenerService() {
             "com.instagram.android", "com.discord", "com.Slack", "com.microsoft.teams", "com.google.android.gm",
             "com.viber.voip", "jp.naver.line.android", "com.skype.raider",
         )
+
+        @Volatile private var instance: InboxService? = null
+
+        /** Keys of the notifications still showing, or null when Hapuya can't see them right now. */
+        fun activeKeys(): Set<String>? = runCatching { instance?.takeIf { connected }?.activeNotifications?.map { it.key }?.toSet() }.getOrNull()
 
         /** True when the user has turned on notification access for Hapuya. */
         fun hasAccess(ctx: Context): Boolean {

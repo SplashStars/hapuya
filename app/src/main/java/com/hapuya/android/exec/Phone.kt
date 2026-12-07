@@ -43,6 +43,15 @@ interface Phone {
     fun hasNotificationAccess(): Boolean
     /** True when the phone won't hold Hapuya back to save battery (or the brand doesn't need it). */
     fun batteryOk(): Boolean = true
+
+    /** Other apps (calls, messages, maps, music…) through public intents. Null = nothing could do it. */
+    fun perform(a: com.hapuya.android.core.AppAction, target: String = ""): String? = null
+    /** An installed app matching the name the user said. */
+    fun findApp(name: String): AppInfo? = null
+    /** True once the user let Hapuya place calls itself (otherwise the dialler opens with the number). */
+    fun canCall(): Boolean = false
+    /** Timed events between two moments, with their place and any video-call link. */
+    fun meetings(from: LocalDateTime, to: LocalDateTime): List<Meeting> = emptyList()
 }
 
 class AndroidPhone(private val ctx: Context) : Phone {
@@ -137,6 +146,34 @@ class AndroidPhone(private val ctx: Context) : Phone {
         if (hasCalendarAccess()) ctx.contentResolver.delete(ContentUris.withAppendedId(CalendarContract.Events.CONTENT_URI, id), null, null)
     }
 
+    override fun meetings(from: LocalDateTime, to: LocalDateTime): List<Meeting> {
+        if (!hasCalendarAccess()) return emptyList()
+        val zone = ZoneId.systemDefault()
+        val a = from.atZone(zone).toInstant().toEpochMilli()
+        val b = to.atZone(zone).toInstant().toEpochMilli()
+        val uri = CalendarContract.Instances.CONTENT_URI.buildUpon().also { ContentUris.appendId(it, a); ContentUris.appendId(it, b) }.build()
+        val out = mutableListOf<Meeting>()
+        val cols = arrayOf(
+            CalendarContract.Instances.EVENT_ID, CalendarContract.Instances.TITLE, CalendarContract.Instances.BEGIN, CalendarContract.Instances.END,
+            CalendarContract.Instances.ALL_DAY, CalendarContract.Instances.EVENT_LOCATION, CalendarContract.Instances.DESCRIPTION,
+        )
+        runCatching {
+            ctx.contentResolver.query(uri, cols, null, null, "${CalendarContract.Instances.BEGIN} ASC")?.use { c ->
+                while (c.moveToNext()) {
+                    if (c.getInt(4) == 1) continue
+                    val loc = c.getString(5).orEmpty()
+                    val link = MEETING_LINK.find(loc)?.value ?: MEETING_LINK.find(c.getString(6).orEmpty())?.value.orEmpty()
+                    out += Meeting(
+                        c.getLong(0), c.getString(1).orEmpty().ifBlank { "(No title)" },
+                        LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(c.getLong(2)), zone), LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(c.getLong(3)), zone),
+                        loc, link,
+                    )
+                }
+            }
+        }
+        return out
+    }
+
     override fun events(day: LocalDate): List<EventRow> {
         if (!hasCalendarAccess()) return emptyList()
         val zone = ZoneId.systemDefault()
@@ -180,6 +217,10 @@ class AndroidPhone(private val ctx: Context) : Phone {
     override fun reply(key: String, text: String) = com.hapuya.android.inbox.InboxService.reply(ctx, key, text)
     override fun hasNotificationAccess() = com.hapuya.android.inbox.InboxService.hasAccess(ctx)
     override fun batteryOk() = !Battery.aggressive() || Battery.exempt(ctx)
+    private val apps by lazy { AppDoer(ctx) }
+    override fun perform(a: com.hapuya.android.core.AppAction, target: String) = apps.perform(a, target)
+    override fun findApp(name: String) = apps.find(name)
+    override fun canCall() = apps.canCall()
 }
 
 fun secondsOf(minutes: Double) = (minutes * 60).roundToInt()

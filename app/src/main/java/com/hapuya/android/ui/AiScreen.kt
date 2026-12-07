@@ -130,7 +130,7 @@ fun AiScreen(ai: AiHub, brain: com.hapuya.android.core.Brain? = null, modifier: 
                 }
                 Spacer(Modifier.height(10.dp))
                 Text(
-                    if (!allowed) t("Hapuya already understands everyday commands by itself, offline. An AI helps with unusual wording. Tap once and Hapuya finds and sets up the AI you already have.")
+                    if (!allowed) t("AI is off because you turned it off. Hapuya still understands everyday commands by itself, offline. Tap once to switch AI back on.")
                     else t("Hapuya's own rules answer first. An AI is asked only when the rules can't place a command, and its answer is always checked before you see it."),
                     style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

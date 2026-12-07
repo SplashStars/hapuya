@@ -211,6 +211,6 @@ object Strings {
     private val CODES = listOf("es", "fr", "pt", "zh-Hans", "zh-Hant")
 
     val TABLE: Map<String, Map<String, String>> = CODES.mapIndexed { i, code ->
-        code to (ROWS + StringsMore.ROWS).associate { it[0] to it[i + 1] }
+        code to (ROWS + StringsMore.ROWS + StringsPro.ROWS).associate { it[0] to it[i + 1] }
     }.toMap()
 }
